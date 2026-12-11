@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createLoader, validateMatrix, INSPECTED_FALCONE_COMMIT, loadMatrix, MATRIX_VERSION, type CompatibilityMatrix } from "../src/loader.js";
+import { MatrixValidationError, createLoader, validateMatrix, INSPECTED_FALCONE_COMMIT, loadMatrix, MATRIX_VERSION, type CompatibilityMatrix } from "../src/loader.js";
 
 function sample(): CompatibilityMatrix {
   return { schemaVersion: 1, matrixVersion: "test-only", inspectedFalconeCommit: INSPECTED_FALCONE_COMMIT,
@@ -71,4 +71,65 @@ test("loader rejects unredacted identities, credentials, bearer strings and payl
     const matrix = sample(); matrix.entries[0]!.fixture = fixture;
     assert.throws(() => createLoader([matrix]), /redaction|placeholder/);
   }
+});
+
+test("schema diagnostics locate failures without disclosing rejected values or keys", () => {
+  const marker = "synthetic-sensitive-marker";
+  const deployed = { kind: "deployed observation", baseline: marker, observation: "synthetic", readOnly: true };
+  const cases: [string, string, (matrix: any) => unknown, number?][] = [
+    ["EXPECTED_OBJECT", "matrix", () => marker],
+    ["SCHEMA_FIELDS", "matrix", m => ({ ...m, [marker]: marker })],
+    ["SCHEMA_VERSION", "schemaVersion", m => ({ ...m, schemaVersion: marker })],
+    ["EXPECTED_NONEMPTY_STRING", "matrixVersion", m => ({ ...m, matrixVersion: { [marker]: marker } })],
+    ["INSPECTED_COMMIT", "inspectedFalconeCommit", m => ({ ...m, inspectedFalconeCommit: marker })],
+    ["EXPECTED_NONEMPTY_STRING", "deployedBaseline", m => ({ ...m, deployedBaseline: false })],
+    ["EXPECTED_ENTRIES", "entries", m => ({ ...m, entries: marker })],
+    ["EXPECTED_OBJECT", "entry", m => { m.entries[1] = marker; return m; }, 1],
+    ["SCHEMA_FIELDS", "entry", m => { Object.assign(m.entries[1], { classification: "migration blocker", resolution: marker }); return m; }, 1],
+    ["SCHEMA_FIELDS", "entry", m => { m.entries[1][marker] = marker; return m; }, 1],
+    ["EXPECTED_NONEMPTY_STRING", "id", m => { m.entries[1].id = false; return m; }, 1],
+    ["DUPLICATE_ID", "id", m => { m.entries[1].id = m.entries[0].id; return m; }, 1],
+    ["INVALID_AREA", "area", m => { m.entries[1].area = marker; return m; }, 1],
+    ["INVALID_CLASSIFICATION", "classification", m => { m.entries[1].classification = marker; return m; }, 1],
+    ...["owner", "resolution"].map((field): [string, string, (m: any) => unknown, number] => [
+      "EXPECTED_NONEMPTY_STRING", field, m => { Object.assign(m.entries[1], { classification: "migration blocker", owner: marker, resolution: marker, [field]: false }); return m; }, 1
+    ]),
+    ["EXPECTED_OBJECT", "evidence", m => { m.entries[1].evidence = marker; return m; }, 1],
+    ["SCHEMA_FIELDS", "evidence", m => { m.entries[1].evidence[marker] = marker; return m; }, 1],
+    ["INVALID_EVIDENCE_KIND", "evidence.kind", m => { m.entries[1].evidence.kind = marker; return m; }, 1],
+    ["EVIDENCE_COMMIT", "evidence.commit", m => { m.entries[1].evidence.commit = marker; return m; }, 1],
+    ["EXPECTED_NONEMPTY_STRING", "evidence.path", m => { m.entries[1].evidence.path = false; return m; }, 1],
+    ["EVIDENCE_PATH", "evidence.path", m => { m.entries[1].evidence.path = `../${marker}`; return m; }, 1],
+    ["EVIDENCE_BASELINE", "evidence.baseline", m => { m.entries[1].evidence = deployed; return m; }, 1],
+    ["EVIDENCE_BASELINE", "evidence.readOnly", m => { m.deployedBaseline = marker; m.entries[1].evidence = { ...deployed, readOnly: false }; return m; }, 1],
+    ...["baseline", "observation"].map((field): [string, string, (m: any) => unknown, number] => [
+      "EXPECTED_NONEMPTY_STRING", `evidence.${field}`, m => { m.entries[1].evidence = { ...deployed, [field]: false }; return m; }, 1
+    ]),
+    ["EXPECTED_OBJECT", "fixture", m => { m.entries[1].fixture = { [marker]: undefined }; return m; }, 1],
+    ["REDACTION", "matrix", m => { m.entries[1].fixture = { password: marker }; return m; }]
+  ];
+  for (const [code, field, change, entryIndex] of cases) {
+    const matrix = sample();
+    matrix.entries.push({ ...structuredClone(matrix.entries[0]!), id: "second" });
+    const invalid = change(matrix);
+    for (const throughLoader of [false, true]) {
+      assert.throws(() => throughLoader ? createLoader([sample(), invalid]) : validateMatrix(invalid), error => {
+        assert.ok(error instanceof MatrixValidationError);
+        assert.ok(error instanceof Error);
+        assert.equal(error.code, code);
+        assert.equal(error.field, field);
+        assert.equal(error.entryIndex, entryIndex);
+        assert.equal(error.inputIndex, throughLoader ? 1 : undefined);
+        assert.ok(!`${error.message}${error.stack}${JSON.stringify(error)}`.includes(marker));
+        return true;
+      });
+    }
+  }
+  assert.throws(() => createLoader([sample(), sample()]), error => {
+    assert.ok(error instanceof MatrixValidationError);
+    assert.equal(error.code, "DUPLICATE_VERSION");
+    assert.equal(error.inputIndex, 1);
+    assert.equal(error.field, "matrixVersion");
+    return true;
+  });
 });
