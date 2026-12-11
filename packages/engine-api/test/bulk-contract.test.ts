@@ -59,9 +59,12 @@ test("bulk-contract: OpenAPI declares batch paths, enums and required paginated 
   for (const [path, method] of [["/operator/batches", "post"], ["/operator/batches/{batchId}", "get"], ["/operator/batches/{batchId}/cancel", "post"]]) {
     const block = yaml.split(`  ${path}:\n`)[1]?.split(/^  \//m)[0];
     assert.ok(block);
+    assert.doesNotMatch(block, /tenantId|workspaceId/);
     assert.match(block, new RegExp(`^    ${method}:`, "m"));
   }
-  assert.doesNotMatch(yaml, /tenantId|workspaceId/);
+  for (const name of ["CreateBulkBatchRequest", "CancelBulkBatchRequest", "BulkReason", "BulkOutcome", "BulkBatchState", "BulkBatch", "BulkRunOutcome"]) {
+    assert.doesNotMatch(schema(name), /tenantId|workspaceId/);
+  }
   assert.deepEqual(enumValues(schema("CreateBulkBatchRequest")), [...bulkOperations]);
   assert.deepEqual(enumValues(schema("BulkOutcome")), [...bulkOutcomes]);
   assert.deepEqual(enumValues(schema("BulkBatchState")), [...bulkBatchStates]);

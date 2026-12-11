@@ -97,6 +97,230 @@ paths:
       responses:
         '202':
           description: Batch cancellation accepted
+  /operator/runs/{runId}/pauseRun:
+    parameters:
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    post:
+      operationId: pauseRun
+      description: Requires facade authorization, a reason and the expected run revision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PauseRunRequest"
+      responses:
+        "200":
+          description: Repair result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PauseRunResponse"
+  /operator/runs/{runId}/resumeRun:
+    parameters:
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    post:
+      operationId: resumeRun
+      description: Requires facade authorization, a reason and the expected run revision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResumeRunRequest"
+      responses:
+        "200":
+          description: Repair result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResumeRunResponse"
+  /operator/runs/{runId}/retryNodeOccurrence:
+    parameters:
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    post:
+      operationId: retryNodeOccurrence
+      description: Requires facade authorization, a reason and the expected run revision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RetryNodeOccurrenceRequest"
+      responses:
+        "200":
+          description: Repair result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RetryNodeOccurrenceResponse"
+  /operator/runs/{runId}/skipNode:
+    parameters:
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    post:
+      operationId: skipNode
+      description: Requires facade authorization, a reason and the expected run revision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SkipNodeRequest"
+      responses:
+        "200":
+          description: Repair result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkipNodeResponse"
+  /operator/runs/{runId}/setRunVariables:
+    parameters:
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    post:
+      operationId: setRunVariables
+      description: Requires facade authorization, a reason and the expected run revision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetRunVariablesRequest"
+      responses:
+        "200":
+          description: Repair result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetRunVariablesResponse"
+  /operator/runs/{runId}/rerunFromNode:
+    parameters:
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    post:
+      operationId: rerunFromNode
+      description: Requires facade authorization, a reason and the expected run revision. Creates a linked
+        run pinned to the original version or an explicitly selected version compatible with the
+        source run. Runtime compatibility checks must reject incompatible versions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RerunFromNodeRequest"
+      responses:
+        "200":
+          description: Repair result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RerunFromNodeResponse"
+        "422":
+          description: Explicit workflow version is incompatible with the source run
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IncompatibleWorkflowVersionError"
+  /operator/runs/{runId}/previewRepairSideEffects:
+    parameters:
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    post:
+      operationId: previewRepairSideEffects
+      description: Read-only preview of connector side effects for the target repair operation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PreviewRepairSideEffectsRequest"
+      responses:
+        "200":
+          description: Side-effect preview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreviewRepairSideEffectsResponse"
+  /operator/runs/{runId}/acknowledgeReconciliation:
+    parameters:
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    post:
+      operationId: acknowledgeReconciliation
+      description: Requires facade authorization, a reason and the expected run revision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AcknowledgeReconciliationRequest"
+      responses:
+        "200":
+          description: Repair result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcknowledgeReconciliationResponse"
+  /operator/runs/{runId}/resolveIncident:
+    parameters:
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    post:
+      operationId: resolveIncident
+      description: Requires facade authorization, a reason and the expected run revision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResolveIncidentRequest"
+      responses:
+        "200":
+          description: Repair result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResolveIncidentResponse"
 components:
   schemas:
     MigrationRequest:
@@ -248,3 +472,453 @@ components:
           type: string
         outcome:
           $ref: '#/components/schemas/BulkOutcome'
+    PauseRunRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - tenantId
+        - workspaceId
+        - actor
+        - reason
+        - expectedRevision
+      properties:
+        tenantId:
+          type: string
+          minLength: 1
+        workspaceId:
+          type: string
+          minLength: 1
+        actor:
+          type: string
+          minLength: 1
+          description: Facade-verified actor identity; the facade authorizes every repair action.
+        reason:
+          type: string
+          minLength: 1
+          pattern: \S
+        expectedRevision:
+          type: integer
+          minimum: 0
+    PauseRunResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - runId
+        - revision
+      properties:
+        runId:
+          type: string
+          minLength: 1
+        revision:
+          type: integer
+          minimum: 0
+    ResumeRunRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - tenantId
+        - workspaceId
+        - actor
+        - reason
+        - expectedRevision
+      properties:
+        tenantId:
+          type: string
+          minLength: 1
+        workspaceId:
+          type: string
+          minLength: 1
+        actor:
+          type: string
+          minLength: 1
+          description: Facade-verified actor identity; the facade authorizes every repair action.
+        reason:
+          type: string
+          minLength: 1
+          pattern: \S
+        expectedRevision:
+          type: integer
+          minimum: 0
+    ResumeRunResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - runId
+        - revision
+      properties:
+        runId:
+          type: string
+          minLength: 1
+        revision:
+          type: integer
+          minimum: 0
+    RetryNodeOccurrenceRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - tenantId
+        - workspaceId
+        - actor
+        - reason
+        - expectedRevision
+        - nodeOccurrenceId
+      properties:
+        tenantId:
+          type: string
+          minLength: 1
+        workspaceId:
+          type: string
+          minLength: 1
+        actor:
+          type: string
+          minLength: 1
+          description: Facade-verified actor identity; the facade authorizes every repair action.
+        reason:
+          type: string
+          minLength: 1
+          pattern: \S
+        expectedRevision:
+          type: integer
+          minimum: 0
+        nodeOccurrenceId:
+          type: string
+          minLength: 1
+          description: Failed node occurrence to retry in place.
+    RetryNodeOccurrenceResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - runId
+        - revision
+      properties:
+        runId:
+          type: string
+          minLength: 1
+        revision:
+          type: integer
+          minimum: 0
+    SkipNodeRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - tenantId
+        - workspaceId
+        - actor
+        - reason
+        - expectedRevision
+        - nodeId
+        - output
+      properties:
+        tenantId:
+          type: string
+          minLength: 1
+        workspaceId:
+          type: string
+          minLength: 1
+        actor:
+          type: string
+          minLength: 1
+          description: Facade-verified actor identity; the facade authorizes every repair action.
+        reason:
+          type: string
+          minLength: 1
+          pattern: \S
+        expectedRevision:
+          type: integer
+          minimum: 0
+        nodeId:
+          type: string
+          minLength: 1
+        output:
+          description: Must validate against the node's output schema before applying the repair.
+    SkipNodeResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - runId
+        - revision
+      properties:
+        runId:
+          type: string
+          minLength: 1
+        revision:
+          type: integer
+          minimum: 0
+    SetRunVariablesRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - tenantId
+        - workspaceId
+        - actor
+        - reason
+        - expectedRevision
+        - variables
+      properties:
+        tenantId:
+          type: string
+          minLength: 1
+        workspaceId:
+          type: string
+          minLength: 1
+        actor:
+          type: string
+          minLength: 1
+          description: Facade-verified actor identity; the facade authorizes every repair action.
+        reason:
+          type: string
+          minLength: 1
+          pattern: \S
+        expectedRevision:
+          type: integer
+          minimum: 0
+        variables:
+          type: object
+          minProperties: 1
+          additionalProperties: true
+    SetRunVariablesResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - runId
+        - revision
+      properties:
+        runId:
+          type: string
+          minLength: 1
+        revision:
+          type: integer
+          minimum: 0
+    RerunFromNodeRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - tenantId
+        - workspaceId
+        - actor
+        - reason
+        - expectedRevision
+        - nodeId
+        - versionSelection
+      properties:
+        tenantId:
+          type: string
+          minLength: 1
+        workspaceId:
+          type: string
+          minLength: 1
+        actor:
+          type: string
+          minLength: 1
+          description: Facade-verified actor identity; the facade authorizes every repair action.
+        reason:
+          type: string
+          minLength: 1
+          pattern: \S
+        expectedRevision:
+          type: integer
+          minimum: 0
+        nodeId:
+          type: string
+          minLength: 1
+        versionSelection:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required:
+                - mode
+              properties:
+                mode:
+                  const: original
+            - type: object
+              additionalProperties: false
+              required:
+                - mode
+                - workflowVersion
+              properties:
+                mode:
+                  const: explicit
+                workflowVersion:
+                  type: string
+                  minLength: 1
+    RerunFromNodeResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - newRunId
+        - sourceRunId
+        - sourceNodeId
+        - pinnedWorkflowVersion
+      properties:
+        newRunId:
+          type: string
+          minLength: 1
+        sourceRunId:
+          type: string
+          minLength: 1
+        sourceNodeId:
+          type: string
+          minLength: 1
+        pinnedWorkflowVersion:
+          type: string
+          minLength: 1
+    PreviewRepairSideEffectsRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - tenantId
+        - workspaceId
+        - expectedRevision
+        - runId
+        - operation
+      properties:
+        tenantId:
+          type: string
+          minLength: 1
+        workspaceId:
+          type: string
+          minLength: 1
+        expectedRevision:
+          type: integer
+          minimum: 0
+        runId:
+          type: string
+          minLength: 1
+        operation:
+          type: string
+          enum:
+            - pauseRun
+            - resumeRun
+            - retryNodeOccurrence
+            - skipNode
+            - setRunVariables
+            - rerunFromNode
+            - acknowledgeReconciliation
+            - resolveIncident
+    PreviewRepairSideEffectsResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RepairSideEffect"
+    AcknowledgeReconciliationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - tenantId
+        - workspaceId
+        - actor
+        - reason
+        - expectedRevision
+        - incidentId
+      properties:
+        tenantId:
+          type: string
+          minLength: 1
+        workspaceId:
+          type: string
+          minLength: 1
+        actor:
+          type: string
+          minLength: 1
+          description: Facade-verified actor identity; the facade authorizes every repair action.
+        reason:
+          type: string
+          minLength: 1
+          pattern: \S
+        expectedRevision:
+          type: integer
+          minimum: 0
+        incidentId:
+          type: string
+          minLength: 1
+    AcknowledgeReconciliationResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - runId
+        - revision
+      properties:
+        runId:
+          type: string
+          minLength: 1
+        revision:
+          type: integer
+          minimum: 0
+    ResolveIncidentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - tenantId
+        - workspaceId
+        - actor
+        - reason
+        - expectedRevision
+        - incidentId
+      properties:
+        tenantId:
+          type: string
+          minLength: 1
+        workspaceId:
+          type: string
+          minLength: 1
+        actor:
+          type: string
+          minLength: 1
+          description: Facade-verified actor identity; the facade authorizes every repair action.
+        reason:
+          type: string
+          minLength: 1
+          pattern: \S
+        expectedRevision:
+          type: integer
+          minimum: 0
+        incidentId:
+          type: string
+          minLength: 1
+    ResolveIncidentResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - runId
+        - revision
+      properties:
+        runId:
+          type: string
+          minLength: 1
+        revision:
+          type: integer
+          minimum: 0
+    RepairSideEffect:
+      type: object
+      additionalProperties: false
+      required:
+        - nodeOccurrenceId
+        - connectorId
+        - idempotencyClass
+      properties:
+        nodeOccurrenceId:
+          type: string
+          minLength: 1
+        connectorId:
+          type: string
+          minLength: 1
+        idempotencyClass:
+          type: string
+          enum:
+            - idempotent-by-key
+            - reconcilable
+            - non-idempotent
+    IncompatibleWorkflowVersionError:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+      properties:
+        code:
+          type: string
+          const: incompatible-workflow-version
