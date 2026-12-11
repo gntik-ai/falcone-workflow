@@ -20,7 +20,7 @@ export function validateMetricDefinitions(definitions: readonly MetricDefinition
     names.add(definition.name);
     for (const label of definition.labels) {
       const normalized = label.name.replace(/[^a-z0-9]/gi, '').toLowerCase();
-      if (/^(tenant|workspace|run|event|operation)(id|identifier)?$/.test(normalized)) {
+      if (/^((tenant|workspace|run|event|attempt)(id|identifier)?|operation(id|identifier))$/.test(normalized)) {
         throw new Error(`Identifier metric label is forbidden: ${label.name}`);
       }
       if (!Array.isArray(label.values) || label.values.length === 0 ||
@@ -32,3 +32,4 @@ export function validateMetricDefinitions(definitions: readonly MetricDefinition
 }
 
 export { OUTBOX_METRICS } from './outbox.js';
+export * from './catalogue.js';
