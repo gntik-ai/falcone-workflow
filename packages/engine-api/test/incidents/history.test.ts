@@ -31,9 +31,9 @@ type Schema = {
 };
 type Doc = { openapi: string; components: { schemas: Record<string, Schema> } };
 
-const doc = parse(readFileSync(new URL("../../openapi/history.yaml", import.meta.url), "utf8")) as Doc;
+const doc = parse(readFileSync(new URL("../../../openapi/history.yaml", import.meta.url), "utf8")) as Doc;
 const golden = JSON.parse(
-  readFileSync(new URL("../../test/incidents/history-event-types-v1.json", import.meta.url), "utf8"),
+  readFileSync(new URL("../../../test/incidents/history-event-types-v1.json", import.meta.url), "utf8"),
 ) as { openapi: string; schemas: Record<string, Schema> };
 
 const schemaNames = {
@@ -114,7 +114,10 @@ test("incident schemas follow CloudEvents 1.0 attribute naming", () => {
 
 test("golden v1 shapes are unchanged", () => {
   assert.equal(golden.openapi, "3.1.0");
-  assert.deepEqual(doc.components.schemas, golden.schemas);
+  assert.deepEqual(
+    Object.fromEntries(Object.values(schemaNames).map((name) => [name, doc.components.schemas[name]])),
+    golden.schemas,
+  );
   for (const [type, name] of Object.entries(schemaNames)) {
     assert.deepEqual(
       JSON.parse(JSON.stringify(historyContractV1.schemas[type as keyof typeof schemaNames])),

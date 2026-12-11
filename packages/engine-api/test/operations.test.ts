@@ -25,7 +25,7 @@ type Contract = {
   paths: Record<string, Record<string, Operation>>;
   components: { schemas: Record<string, Schema> };
 };
-const contract = parse(readFileSync(new URL("../openapi/operations.yaml", import.meta.url), "utf8")) as Contract;
+const contract = parse(readFileSync(new URL("../../openapi/operations.yaml", import.meta.url), "utf8")) as Contract;
 const reasons = [
   "UNMAPPED_ACTIVE_TASK", "UNMAPPED_TIMER", "UNMAPPED_APPROVAL",
   "NODE_TYPE_CHANGED", "SCOPE_CHANGED", "STALE_REVISION",
