@@ -1,0 +1,373 @@
+{
+  "openapi": "3.1.0",
+  "schemas": {
+    "IncidentOpened": {
+      "type": "object",
+      "required": [
+        "specversion",
+        "id",
+        "source",
+        "type",
+        "time",
+        "datacontenttype",
+        "tenant",
+        "workspace",
+        "causationid",
+        "data"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "specversion": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "source": {
+          "type": "string",
+          "const": "urn:falcone:workflow"
+        },
+        "type": {
+          "type": "string",
+          "const": "incident.opened"
+        },
+        "time": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "datacontenttype": {
+          "type": "string",
+          "const": "application/json"
+        },
+        "tenant": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "causationid": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "data": {
+          "type": "object",
+          "required": [
+            "runId",
+            "nodeOccurrenceId",
+            "incidentId",
+            "incidentType",
+            "runRevision"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "runId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+            },
+            "nodeOccurrenceId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+            },
+            "incidentId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+            },
+            "incidentType": {
+              "type": "string",
+              "enum": [
+                "retries-exhausted-alert-only",
+                "ambiguous-external-outcome",
+                "expression-evaluation-error",
+                "payload-missing-or-hash-mismatch",
+                "credential-expired-or-revoked",
+                "policy-blocked-effect",
+                "undeliverable-signal"
+              ]
+            },
+            "runRevision": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "IncidentResolved": {
+      "type": "object",
+      "required": [
+        "specversion",
+        "id",
+        "source",
+        "type",
+        "time",
+        "datacontenttype",
+        "tenant",
+        "workspace",
+        "causationid",
+        "data"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "specversion": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "source": {
+          "type": "string",
+          "const": "urn:falcone:workflow"
+        },
+        "type": {
+          "type": "string",
+          "const": "incident.resolved"
+        },
+        "time": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "datacontenttype": {
+          "type": "string",
+          "const": "application/json"
+        },
+        "tenant": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "causationid": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "data": {
+          "type": "object",
+          "required": [
+            "runId",
+            "nodeOccurrenceId",
+            "incidentId",
+            "incidentType",
+            "runRevision",
+            "auditRecordRef"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "runId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+            },
+            "nodeOccurrenceId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+            },
+            "incidentId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+            },
+            "incidentType": {
+              "type": "string",
+              "enum": [
+                "retries-exhausted-alert-only",
+                "ambiguous-external-outcome",
+                "expression-evaluation-error",
+                "payload-missing-or-hash-mismatch",
+                "credential-expired-or-revoked",
+                "policy-blocked-effect",
+                "undeliverable-signal"
+              ]
+            },
+            "runRevision": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "auditRecordRef": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+            }
+          }
+        }
+      }
+    },
+    "RepairAccepted": {
+      "type": "object",
+      "required": [
+        "type",
+        "tenant",
+        "workspace",
+        "runId",
+        "repairId",
+        "actor",
+        "reason",
+        "priorRevision",
+        "resultingAttemptId"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "repair.accepted"
+        },
+        "tenant": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "runId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "repairId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "priorRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resultingAttemptId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        }
+      }
+    },
+    "AttemptLinked": {
+      "type": "object",
+      "required": [
+        "type",
+        "tenant",
+        "workspace",
+        "runId",
+        "nodeOccurrenceId",
+        "attemptId",
+        "priorAttemptId"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "attempt.linked"
+        },
+        "tenant": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "runId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "nodeOccurrenceId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "attemptId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "priorAttemptId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        }
+      }
+    },
+    "ContinuationRecorded": {
+      "type": "object",
+      "required": [
+        "type",
+        "tenant",
+        "workspace",
+        "runId",
+        "continuationId",
+        "priorSegment",
+        "nextSegment"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "continuation.recorded"
+        },
+        "tenant": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "runId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "continuationId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+        },
+        "priorSegment": {
+          "type": "object",
+          "required": [
+            "runId",
+            "firstSequence",
+            "lastSequence"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "runId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+            },
+            "firstSequence": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "lastSequence": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "nextSegment": {
+          "type": "object",
+          "required": [
+            "runId",
+            "firstSequence"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "runId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+            },
+            "firstSequence": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -222,3 +222,4 @@ export function deriveLifecycleEventId(identity: LifecycleTransitionIdentity): s
   const digest = createHash("sha256").update(tuple, "utf8").digest("hex");
   return `fw-${digest}`;
 }
+export * from "./history.js";

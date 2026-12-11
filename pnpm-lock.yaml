@@ -21,6 +21,9 @@ importers:
 
   packages/engine-api:
     devDependencies:
+      '@falcone-workflow/lifecycle-events':
+        specifier: workspace:*
+        version: link:../lifecycle-events
       '@types/node':
         specifier: 22.19.1
         version: 22.19.1
