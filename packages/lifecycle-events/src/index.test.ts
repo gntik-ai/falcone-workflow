@@ -140,3 +140,119 @@ test("causationid is required at compile time for sla-breached only", () => {
   const unused: Envelope<Extract_<"ai.gntik.falcone.workflow.run.started.v1">> | undefined = undefined;
   assert.equal(unused, undefined);
 });
+
+import { APPROVAL_EVENT_TYPES, validateApprovalLifecycleEvent, type ApprovalLifecycleEvent } from "./index.js";
+
+const approvalFixtures = [
+  {
+    specversion: "1.0", id: "reminder-1", source: "urn:falcone:approvals",
+    type: "falcone.workflow.approval.reminder_due.v1", time: "2026-11-03T10:00:00Z",
+    data: {
+      tenantId: "tenant-1", workspaceId: "workspace-1", runId: "run-1",
+      nodeOccurrenceId: "node-1", causationId: "cause-1", runRevision: 0,
+      assignee: { kind: "user", subject: "user-1" }, dueAt: "2026-11-03T11:00:00Z",
+    },
+  },
+  {
+    specversion: "1.0", id: "escalation-1", source: "urn:falcone:approvals",
+    type: "falcone.workflow.approval.escalated.v1", time: "2026-11-03T10:00:00Z",
+    data: {
+      tenantId: "tenant-1", workspaceId: "workspace-1", runId: "run-1",
+      nodeOccurrenceId: "node-1", causationId: "cause-1", runRevision: 1,
+      assignee: { kind: "group", groupId: "group-1" }, escalationLevel: 1,
+    },
+  },
+  {
+    specversion: "1.0", id: "reassignment-1", source: "urn:falcone:approvals",
+    type: "falcone.workflow.approval.reassigned.v1", time: "2026-11-03T10:00:00Z",
+    data: {
+      tenantId: "tenant-1", workspaceId: "workspace-1", runId: "run-1",
+      nodeOccurrenceId: "node-1", causationId: "cause-1", runRevision: 2,
+      previousAssignee: { kind: "user", subject: "user-1" },
+      newAssignee: { kind: "roleExpression", expressionId: "expression-1" },
+    },
+  },
+] as const satisfies readonly ApprovalLifecycleEvent[];
+
+function rejectsApproval(value: unknown) {
+  const result = validateApprovalLifecycleEvent(value);
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.ok(result.reason.length > 0);
+}
+
+test("approval type literals are ordered and versioned", () => {
+  assert.deepEqual(APPROVAL_EVENT_TYPES, [
+    "falcone.workflow.approval.reminder_due.v1",
+    "falcone.workflow.approval.escalated.v1",
+    "falcone.workflow.approval.reassigned.v1",
+  ]);
+});
+
+for (const fixture of approvalFixtures) {
+  test(`approval contract: ${fixture.type}`, () => {
+    assert.deepEqual(validateApprovalLifecycleEvent(fixture), { ok: true, event: fixture });
+    for (const field of Object.keys(fixture)) {
+      const value: Record<string, unknown> = { ...fixture };
+      delete value[field];
+      rejectsApproval(value);
+    }
+    for (const field of Object.keys(fixture.data)) {
+      const data: Record<string, unknown> = { ...fixture.data };
+      delete data[field];
+      rejectsApproval({ ...fixture, data });
+    }
+    for (const [field, value] of [
+      ["specversion", "0.3"], ["type", "unknown"], ["type", fixture.type.replace(".v1", ".v2")],
+      ["id", ""], ["source", ""],
+    ] as const) rejectsApproval({ ...fixture, [field]: value });
+    for (const field of ["tenantId", "workspaceId", "runId", "nodeOccurrenceId", "causationId"]) {
+      rejectsApproval({ ...fixture, data: { ...fixture.data, [field]: "" } });
+    }
+    for (const runRevision of [-1, 1.5, NaN, Infinity, "1"]) {
+      rejectsApproval({ ...fixture, data: { ...fixture.data, runRevision } });
+    }
+    for (const time of ["2026-11-03T10:00:00+01:00", "2026-13-01T00:00:00Z", "not-a-date"]) {
+      rejectsApproval({ ...fixture, time });
+      if ("dueAt" in fixture.data) rejectsApproval({ ...fixture, data: { ...fixture.data, dueAt: time } });
+    }
+    assert.equal(validateApprovalLifecycleEvent({ ...fixture, time: "2026-11-03T10:00:00.123Z" }).ok, true);
+    if ("dueAt" in fixture.data) {
+      assert.equal(validateApprovalLifecycleEvent({
+        ...fixture, data: { ...fixture.data, dueAt: "2026-11-03T10:00:00.123Z" },
+      }).ok, true);
+    }
+    for (const field of ["comment", "response", "payload", "secret", "displayName"]) {
+      rejectsApproval({ ...fixture, [field]: "extra" });
+      rejectsApproval({ ...fixture, data: { ...fixture.data, [field]: "extra" } });
+      for (const [key, assignee] of Object.entries(fixture.data)) {
+        if (typeof assignee === "object") {
+          rejectsApproval({ ...fixture, data: { ...fixture.data, [key]: { ...assignee, [field]: "extra" } } });
+        }
+      }
+    }
+    for (const [key, assignee] of Object.entries(fixture.data)) {
+      if (typeof assignee !== "object") continue;
+      for (const invalid of [
+        null, [], { kind: "unknown", subject: "id" }, { kind: assignee.kind },
+        { kind: "user", groupId: "id" }, { kind: "group", expressionId: "id" },
+        { kind: "roleExpression", subject: "id" }, { kind: "user", subject: "" },
+        { kind: "group", groupId: "" }, { kind: "roleExpression", expressionId: "" },
+        { ...assignee, subject: "id", groupId: "id", expressionId: "id" },
+      ]) rejectsApproval({ ...fixture, data: { ...fixture.data, [key]: invalid } });
+    }
+  });
+}
+
+test("approval escalation level is a positive integer", () => {
+  const fixture = approvalFixtures[1];
+  for (const escalationLevel of [0, -1, 1.5, Infinity, "1"]) {
+    rejectsApproval({ ...fixture, data: { ...fixture.data, escalationLevel } });
+  }
+});
+
+test("approval validator rejects non-object inputs and data", () => {
+  for (const value of [null, undefined, [], "event", 1]) {
+    rejectsApproval(value);
+    rejectsApproval({ ...approvalFixtures[0], data: value });
+  }
+});
