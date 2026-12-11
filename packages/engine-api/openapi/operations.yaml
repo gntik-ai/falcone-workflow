@@ -1,0 +1,132 @@
+openapi: 3.1.0
+info:
+  title: Falcone workflow internal operator API
+  version: 0.0.0
+paths:
+  /operator/migrations/dry-run:
+    post:
+      operationId: migrateRunsDryRun
+      summary: Validate native-to-native migration of selected runs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MigrationRequest'
+      responses:
+        '200':
+          description: Per-run validation results; no run state is changed
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DryRunResult'
+  /operator/migrations/apply:
+    post:
+      operationId: migrateRunsApply
+      summary: Apply a native migration atomically per run under its expected revision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MigrationRequest'
+      responses:
+        '200':
+          description: Per-run apply outcomes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ApplyResult'
+components:
+  schemas:
+    MigrationRequest:
+      type: object
+      required: [runIds, targetDefinitionVersion, mapping, actor, reason, expectedRevisions]
+      properties:
+        runIds:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+        targetDefinitionVersion:
+          type: string
+          minLength: 1
+          description: Published target version of the same flow as each selected native run
+        mapping:
+          type: array
+          items:
+            $ref: '#/components/schemas/OccurrenceMapping'
+        actor:
+          type: string
+          minLength: 1
+          description: Operator identity recorded in the migration audit
+        reason:
+          type: string
+          minLength: 1
+        expectedRevisions:
+          type: object
+          minProperties: 1
+          description: Exactly one expected revision keyed by each selected run ID, with no other keys
+          additionalProperties:
+            type: integer
+            minimum: 0
+    OccurrenceMapping:
+      type: object
+      required: [sourceOccurrence, targetNodeId]
+      properties:
+        sourceOccurrence:
+          type: string
+          minLength: 1
+          description: Stable execution occurrence path, including repeated-node scope; not a canvas node ID
+        targetNodeId:
+          type: string
+          minLength: 1
+    DryRunResult:
+      type: object
+      required: [runId, mappedOccurrences, rejections]
+      properties:
+        runId:
+          type: string
+        mappedOccurrences:
+          type: array
+          items:
+            $ref: '#/components/schemas/OccurrenceMapping'
+        rejections:
+          type: array
+          items:
+            $ref: '#/components/schemas/Rejection'
+    ApplyResult:
+      allOf:
+        - $ref: '#/components/schemas/DryRunResult'
+        - type: object
+          required: [outcome]
+          properties:
+            outcome:
+              type: string
+              enum: [applied, rejected]
+    Rejection:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          $ref: '#/components/schemas/RejectionReason'
+        sourceOccurrence:
+          type: string
+    RejectionReason:
+      type: string
+      enum:
+        - UNMAPPED_ACTIVE_TASK
+        - UNMAPPED_TIMER
+        - UNMAPPED_APPROVAL
+        - NODE_TYPE_CHANGED
+        - SCOPE_CHANGED
+        - STALE_REVISION
+        - TARGET_NOT_PUBLISHED_SAME_FLOW
+        - RUN_NOT_WAITING_OR_RUNNING
+        - NOT_NATIVE_RUN
