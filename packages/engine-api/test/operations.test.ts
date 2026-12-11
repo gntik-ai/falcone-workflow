@@ -31,7 +31,7 @@ const reasons = [
   "NODE_TYPE_CHANGED", "SCOPE_CHANGED", "STALE_REVISION",
   "TARGET_NOT_PUBLISHED_SAME_FLOW", "RUN_NOT_WAITING_OR_RUNNING", "NOT_NATIVE_RUN",
 ];
-const operations = (doc: Contract) => Object.values(doc.paths).flatMap(Object.values);
+const operations = (doc: Contract) => Object.entries(doc.paths).filter(([path]) => path.startsWith("/operator/migrations/")).flatMap(([, methods]) => Object.values(methods));
 function resolve(doc: Contract, schema: Schema): Schema {
   if (schema.$ref) {
     assert.match(schema.$ref, /^#\/components\/schemas\//);

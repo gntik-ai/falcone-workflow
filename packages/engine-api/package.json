@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "typecheck": "pnpm --filter @falcone-workflow/lifecycle-events run build && tsc -p tsconfig.json --noEmit",
-    "test": "pnpm --filter @falcone-workflow/lifecycle-events run build && tsc -p tsconfig.json && node --test \"dist/test/**/*.test.js\""
+    "test": "pnpm --filter @falcone-workflow/lifecycle-events run build && tsc -p tsconfig.json && node --test \"dist/test/**/*.test.js\"",
+    "build": "tsc -p tsconfig.json"
   },
   "devDependencies": {
     "@falcone-workflow/lifecycle-events": "workspace:*",
