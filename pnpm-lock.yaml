@@ -19,6 +19,15 @@ importers:
         specifier: 5.9.3
         version: 5.9.3
 
+  packages/lifecycle-events:
+    devDependencies:
+      '@types/node':
+        specifier: 22.19.1
+        version: 22.19.1
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+
 packages:
 
   '@types/node@22.19.1':
