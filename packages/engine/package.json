@@ -9,7 +9,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
-    "test": "rm -rf dist && tsc -p tsconfig.json && test -f dist/index.js && tsc -p tsconfig.test.json && node --test dist/test-build/src/*.test.js dist/test-build/test/unit/config/*.test.js"
+    "test": "rm -rf dist && tsc -p tsconfig.json && test -f dist/index.js && tsc -p tsconfig.test.json && node --test \"dist/test-build/**/*.test.js\""
   },
   "devDependencies": {
     "@types/node": "22.19.1",
