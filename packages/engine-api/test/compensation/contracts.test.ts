@@ -54,8 +54,10 @@ function checkReferences(doc: Document) {
 }
 function checkScope(doc: Document) {
   for (const [name, schema] of Object.entries(doc.components.schemas)) {
+    // Generic run failure is also a base outcome; only compensation-specific
+    // values identify an opt-in compensation schema.
     const hasStatus = [...walk(schema)].some((node) =>
-      Array.isArray(node.enum) && node.enum.some((value) => statuses.includes(String(value))),
+      Array.isArray(node.enum) && node.enum.some((value) => statuses.filter((status) => status !== "failed").includes(String(value))),
     );
     if (hasStatus) assert.equal(schema["x-apiVersion"], marker, name);
   }

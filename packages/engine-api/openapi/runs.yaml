@@ -1,10 +1,136 @@
 {
-  "openapi": "3.1.0",
+  "openapi": "3.0.3",
   "info": {
-    "title": "Falcone compensation run status contracts",
-    "version": "compensation-placeholder"
+    "title": "Falcone internal run API",
+    "version": "1.0.0",
+    "description": "Internal service contract. Tenant, workspace and actor come only from the facade-verified context of the authenticated service identity, never from request fields. The service identity mechanism is defined separately. Scope all lookups and idempotency keys to that verified tenant and workspace."
   },
-  "paths": {},
+  "paths": {
+    "/runs": {
+      "post": {
+        "operationId": "startRun",
+        "description": "Resolve the plan within the verified scope and require it to match the flow and published version. Replay is scoped to the verified tenant and workspace and compares the complete start request.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartRunRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Acknowledged only after the durable commit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunReceipt"
+                }
+              }
+            },
+            "x-start-variant": "acknowledged",
+            "x-commit-boundary": {
+              "database": "PostgreSQL",
+              "transaction": "single",
+              "beforeAcknowledgement": true,
+              "records": [
+                "run",
+                "pinned_plan",
+                "first_ready_work",
+                "audit_event",
+                "idempotency_record"
+              ]
+            }
+          },
+          "200": {
+            "description": "Idempotent replay returns the same run ID as the original committed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunReceipt"
+                }
+              }
+            },
+            "x-start-variant": "idempotent_replay"
+          },
+          "409": {
+            "description": "Different request under the same scoped idempotency key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdempotencyConflict"
+                }
+              }
+            },
+            "x-start-variant": "idempotency_conflict"
+          },
+          "503": {
+            "description": "Retryable: the transaction did not commit. Retry with the same key and request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetryableUnavailable"
+                }
+              }
+            },
+            "x-start-variant": "retryable_unavailable"
+          },
+          "422": {
+            "description": "Unknown compiled plan or unsupported published definition version; no run committed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartRejection"
+                }
+              }
+            },
+            "x-start-variant": "unknown_plan_or_unsupported_version"
+          }
+        }
+      }
+    },
+    "/runs/{runId}": {
+      "get": {
+        "operationId": "getRun",
+        "description": "Read only within the verified tenant and workspace. Return not_found for absent or out-of-scope runs. Acceptance of the start is separate from execution and its terminal outcome; none means no terminal outcome yet.",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Accepted run and current execution outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Run not found in the verified scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunNotFound"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
   "components": {
     "schemas": {
       "CompensationRunStatus": {
@@ -28,6 +154,158 @@
           "compensated",
           "compensation-failed"
         ]
+      },
+      "StartRunRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "idempotencyKey",
+          "flowRef",
+          "definitionVersion",
+          "compiledPlanHash"
+        ],
+        "properties": {
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1
+          },
+          "flowRef": {
+            "type": "string",
+            "minLength": 1
+          },
+          "definitionVersion": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Published immutable definition version."
+          },
+          "compiledPlanHash": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$",
+            "description": "Pinned compiled plan for this flow and published version."
+          }
+        }
+      },
+      "RunReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runId",
+          "acceptance"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "acceptance": {
+            "type": "string",
+            "enum": [
+              "accepted"
+            ]
+          }
+        }
+      },
+      "StartRejection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "unknown_plan",
+              "unsupported_version"
+            ]
+          }
+        }
+      },
+      "IdempotencyConflict": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "idempotency_conflict"
+            ]
+          }
+        }
+      },
+      "RetryableUnavailable": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "commit_not_performed"
+            ]
+          }
+        }
+      },
+      "RunView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runId",
+          "acceptance",
+          "executionStatus",
+          "terminalOutcome"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "acceptance": {
+            "type": "string",
+            "enum": [
+              "accepted"
+            ]
+          },
+          "executionStatus": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "waiting",
+              "terminal"
+            ]
+          },
+          "terminalOutcome": {
+            "type": "string",
+            "enum": [
+              "none",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "terminated"
+            ]
+          }
+        }
+      },
+      "RunNotFound": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "not_found"
+            ]
+          }
+        }
       }
     }
   }
