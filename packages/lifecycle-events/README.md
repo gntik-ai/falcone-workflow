@@ -27,7 +27,8 @@ to preserve their precision. Reuse the same transition identity on republish.
 
 Populate fields from authoritative workflow metadata. Approval and callback
 events carry their record IDs, incident events carry the incident ID, and SLA
-breaches carry the SLA ID. Optional `objectRefs` contain opaque Falcone object
+breaches carry the SLA ID (the deadline identifier), `anchor`, `dueAt` (UTC instant)
+and the configured `action`; the run or node-occurrence type gives the scope. Optional `objectRefs` contain opaque Falcone object
 IDs. The schemas reject extra fields throughout the envelope and data. Populate
 identifier slots with identifiers from their named records and reference slots
 with object IDs. Validation checks shape and cannot establish value provenance.
