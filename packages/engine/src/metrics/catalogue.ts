@@ -8,6 +8,7 @@ export const METRIC_LABEL_VALUES = {
   outcome: ['success', 'failure', 'timeout'],
   wait_kind: ['timer', 'signal', 'approval', 'activity'],
   task_type: ['interpreter', 'connector', 'serverless'],
+  trigger_kind: ['webhook', 'platform_event'],
 } as const;
 
 /** Provisional ADR-0013 default; callers can override it with a positive finite duration. */
@@ -35,6 +36,8 @@ export const ENGINE_METRICS = {
   outboxBacklog: OUTBOX_METRICS[0],
   outboxMessages: metric('outbox_messages_total', 'counter', 'messages', 'Outbox publication attempts.', [label('outcome')]),
   databaseContention: metric('database_contention_total', 'counter', 'events', 'Database lock conflicts or serialization retries.', [label('operation')]),
+  businessKeyConflictsResolved: metric('business_key_conflicts_resolved_total', 'counter', 'conflicts', 'Start-or-signal business-key conflicts resolved by retry.', [label('trigger_kind')]),
+  startOrSignalUnacknowledged: metric('start_or_signal_unacknowledged_total', 'counter', 'deliveries', 'Start-or-signal deliveries left unacknowledged for inbox redelivery.', [label('trigger_kind')]),
   runningActivities: metric('running_activities', 'gauge', 'activities', 'Currently running activities.', [label('task_type')]),
   waitingRuns: metric('waiting_runs', 'gauge', 'runs', 'Runs waiting by wait kind.', [label('wait_kind')]),
   databaseUnavailable: metric('database_unavailable', 'gauge', 'boolean', 'Database unavailable signal.', [label('process_role')]),

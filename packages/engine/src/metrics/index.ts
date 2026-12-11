@@ -1,3 +1,5 @@
+import { ENGINE_METRICS, METRIC_LABEL_VALUES } from './catalogue.js';
+
 /** A metric label must enumerate every allowed value to bound cardinality. */
 export interface MetricLabel {
   readonly name: string;
@@ -18,6 +20,14 @@ export function validateMetricDefinitions(definitions: readonly MetricDefinition
   for (const definition of definitions) {
     if (names.has(definition.name)) throw new Error(`Duplicate metric name: ${definition.name}`);
     names.add(definition.name);
+    if ([ENGINE_METRICS.businessKeyConflictsResolved.name, ENGINE_METRICS.startOrSignalUnacknowledged.name].includes(definition.name)) {
+      const label = definition.labels[0];
+      if (definition.labels.length !== 1 || label?.name !== 'trigger_kind' ||
+          label.values.length !== METRIC_LABEL_VALUES.trigger_kind.length ||
+          !METRIC_LABEL_VALUES.trigger_kind.every(value => label.values.includes(value))) {
+        throw new Error('Start-or-signal metrics require only the closed trigger_kind label');
+      }
+    }
     for (const label of definition.labels) {
       const normalized = label.name.replace(/[^a-z0-9]/gi, '').toLowerCase();
       if (/^((tenant|workspace|run|event|attempt)(id|identifier)?|operation(id|identifier))$/.test(normalized)) {
