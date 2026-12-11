@@ -41,6 +41,62 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/ApplyResult'
+  /operator/batches:
+    post:
+      operationId: createBulkBatch
+      description: Scope and actor come only from the verified service context.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBulkBatchRequest'
+      responses:
+        '202':
+          description: Batch accepted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkBatch'
+  /operator/batches/{batchId}:
+    parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      operationId: getBulkBatch
+      parameters:
+        - name: pageToken
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Batch with a page of per-run outcomes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkBatch'
+  /operator/batches/{batchId}/cancel:
+    parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: cancelBulkBatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelBulkBatchRequest'
+      responses:
+        '202':
+          description: Batch cancellation accepted
 components:
   schemas:
     MigrationRequest:
@@ -130,3 +186,65 @@ components:
         - TARGET_NOT_PUBLISHED_SAME_FLOW
         - RUN_NOT_WAITING_OR_RUNNING
         - NOT_NATIVE_RUN
+    CreateBulkBatchRequest:
+      type: object
+      additionalProperties: false
+      required: [operation, rateLimitPerSecond, reason, filter]
+      properties:
+        operation:
+          type: string
+          enum: [cancel, terminate, pause, resume, retry]
+        rateLimitPerSecond:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        reason:
+          $ref: '#/components/schemas/BulkReason'
+        filter:
+          type: object
+          additionalProperties: false
+          description: Placeholder pending OBS-05; scope keys are forbidden recursively by request validation.
+    CancelBulkBatchRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          $ref: '#/components/schemas/BulkReason'
+    BulkReason:
+      type: string
+      minLength: 1
+      pattern: '\S'
+    BulkOutcome:
+      type: string
+      enum: [applied, not_eligible, stale_revision, failed]
+    BulkBatchState:
+      type: string
+      enum: [pending, running, paused, completed, cancelled]
+    BulkBatch:
+      type: object
+      additionalProperties: false
+      required: [batchId, state, auditRecordId, items, nextPageToken]
+      properties:
+        batchId:
+          type: string
+        state:
+          $ref: '#/components/schemas/BulkBatchState'
+        auditRecordId:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BulkRunOutcome'
+        nextPageToken:
+          type: [string, 'null']
+          description: Null when no further page remains.
+    BulkRunOutcome:
+      type: object
+      additionalProperties: false
+      required: [runId, outcome]
+      properties:
+        runId:
+          type: string
+        outcome:
+          $ref: '#/components/schemas/BulkOutcome'
