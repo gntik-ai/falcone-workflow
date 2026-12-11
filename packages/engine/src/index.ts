@@ -1,2 +1,4 @@
 // Placeholder entry point. The durable engine is built from the backlog (docs/backlog.md).
 export const ENGINE_NAME = "falcone-workflow";
+export * from './config/index.js';
+export * from './health/index.js';
