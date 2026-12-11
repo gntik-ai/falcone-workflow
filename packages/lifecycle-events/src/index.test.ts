@@ -7,6 +7,7 @@ import {
   lifecycleEventSchemas,
   lifecycleEventSource,
   lifecycleEventTypes,
+  type LifecycleEvent,
   type LifecycleEventType,
 } from "./index.js";
 
@@ -36,7 +37,9 @@ function sample(type: LifecycleEventType) {
       ...(type.includes(".waiting-for-approval.") ? { approvalId: "approval-1" } : {}),
       ...(type.includes(".waiting-for-callback.") ? { callbackId: "callback-1" } : {}),
       ...(type.includes(".incident-") ? { incidentId: "incident-1" } : {}),
-      ...(type.includes(".sla-breached.") ? { slaId: "sla-1" } : {}),
+      ...(type.includes(".sla-breached.") ? {
+        slaId: "sla-1", anchor: "run-started", dueAt: "2026-12-10T13:00:00.000Z", action: "notify",
+      } : {}),
     },
   };
 }
@@ -60,6 +63,11 @@ for (const type of lifecycleEventTypes) {
       const data: Record<string, unknown> = { ...event.data };
       delete data[field];
       assert.equal(isLifecycleEvent({ ...event, data }), false, `missing ${field}`);
+    }
+
+    if (type.includes(".sla-breached.")) {
+      const { causationid, ...withoutCausation } = event;
+      assert.equal(isLifecycleEvent(withoutCausation), false, "missing causationid");
     }
 
     assert.equal(lifecycleEventSchemas[type].additionalProperties, false);
@@ -105,4 +113,30 @@ test("derives stable event IDs from the complete transition identity", () => {
     deriveLifecycleEventId({ ...identity, transitionSequence: 9007199254740992n }),
     deriveLifecycleEventId({ ...identity, transitionSequence: 9007199254740993n }),
   );
+});
+
+type Extract_<T extends LifecycleEvent["type"]> = Extract<LifecycleEvent, { type: T }>;
+type Envelope<E> = Omit<E, "data" | "type" | "causationid">;
+
+test("causationid is required at compile time for sla-breached only", () => {
+  const base = {
+    specversion: "1.0", id: "x", source: lifecycleEventSource, subject: "s", time: "t",
+    datacontenttype: "application/json", tenant: "t", workspace: "w", chaindepth: 0,
+  } as const;
+  const sla = { anchor: "a", dueAt: "d", action: "x", slaId: "s" };
+  const common = { runId: "r", definitionId: "d", definitionVersion: "1", planVersion: "1" };
+  const run = { ...base, type: "ai.gntik.falcone.workflow.run.sla-breached.v1",
+    data: { ...common, ...sla } } as const;
+  // @ts-expect-error causationid is required for run-scoped sla-breached
+  const missingRun: LifecycleEvent = run;
+  const node = { ...base, type: "ai.gntik.falcone.workflow.node-occurrence.sla-breached.v1",
+    data: { ...common, ...sla, nodeOccurrenceId: "n" } } as const;
+  // @ts-expect-error causationid is required for node-scoped sla-breached
+  const missingNode: LifecycleEvent = node;
+  const okRun: LifecycleEvent = { ...run, causationid: "c" };
+  const okNode: LifecycleEvent = { ...node, causationid: "c" };
+  const started: LifecycleEvent = { ...base, type: "ai.gntik.falcone.workflow.run.started.v1", data: common };
+  assert.ok(missingRun && missingNode && okRun && okNode && started);
+  const unused: Envelope<Extract_<"ai.gntik.falcone.workflow.run.started.v1">> | undefined = undefined;
+  assert.equal(unused, undefined);
 });

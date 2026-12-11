@@ -52,9 +52,25 @@ interface CommonData {
 }
 
 type TransitionData<T extends Transition> =
-  (typeof transitionIdentifiers)[T] extends string
+  ((typeof transitionIdentifiers)[T] extends string
     ? Record<(typeof transitionIdentifiers)[T], string>
-    : unknown;
+    : unknown) &
+  (T extends "sla-breached" ? SlaBreachData : unknown);
+
+/** SLA-breached details: slaId is the deadline identifier; no payload or secret is carried. */
+interface SlaBreachData {
+  anchor: string;
+  dueAt: string;
+  action: string;
+}
+
+const instant = {
+  type: "string",
+  format: "date-time",
+  pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+} as const;
+
+const slaBreachFields: Record<string, Schema> = { anchor: identifier, dueAt: instant, action: identifier };
 
 type ScopedEvent<S extends Scope, T extends Transition> = {
   specversion: "1.0";
@@ -66,11 +82,10 @@ type ScopedEvent<S extends Scope, T extends Transition> = {
   datacontenttype: "application/json";
   tenant: string;
   workspace: string;
-  causationid?: string;
   chaindepth: number;
   data: CommonData & TransitionData<T> &
     (S extends "node-occurrence" ? { nodeOccurrenceId: string } : unknown);
-};
+} & (T extends "sla-breached" ? { causationid: string } : { causationid?: string });
 
 export type LifecycleEvent = {
   [S in Scope]: { [T in Transition]: ScopedEvent<S, T> }[Transition];
@@ -108,6 +123,7 @@ function catalogue<S extends Scope>(scope: S) {
       planVersion: identifier,
       ...(scope === "node-occurrence" ? { nodeOccurrenceId: identifier } : {}),
       ...(detail === undefined ? {} : { [detail]: identifier }),
+      ...(transition === "sla-breached" ? slaBreachFields : {}),
     }, {
       objectRefs: { type: "array", items: objectSchema({ objectId: identifier }) },
     });
@@ -128,7 +144,8 @@ function catalogue<S extends Scope>(scope: S) {
       workspace: identifier,
       chaindepth: { type: "integer", minimum: 0, maximum: 2_147_483_647 },
       data,
-    }, { causationid: identifier });
+      ...(transition === "sla-breached" ? { causationid: identifier } : {}),
+    }, transition === "sla-breached" ? {} : { causationid: identifier });
 
     return [type, { $schema: "https://json-schema.org/draft/2020-12/schema", ...schema }];
   });
