@@ -5,6 +5,7 @@ import { EVENT_DELIVERY_DEFAULTS, EventDeliveryConfigError, parseEventDeliveryCo
 function fixture() {
   return {
     version: 1,
+    maxFlowToFlowChainDepth: 5,
     relay: { enabled: true, claimBatchSize: 20, pollIntervalMs: 200, retryBackoffInitialMs: 50, retryBackoffMaxMs: 5000 },
     kafka: { bootstrapServers: ['broker:9092'], outboundTopic: 'events', credentialSecretName: 'broker-reference' },
     consumers: { delivery: { enabled: true, paused: false } },
@@ -61,7 +62,7 @@ for (const [section, values] of Object.entries(EVENT_DELIVERY_DEFAULTS)) {
   }
 }
 const required = [
-  'version', 'relay', 'relay.enabled', 'kafka', 'kafka.bootstrapServers', 'kafka.outboundTopic', 'kafka.credentialSecretName',
+  'maxFlowToFlowChainDepth', 'version', 'relay', 'relay.enabled', 'kafka', 'kafka.bootstrapServers', 'kafka.outboundTopic', 'kafka.credentialSecretName',
   'consumers', 'consumers.delivery.enabled', 'consumers.delivery.paused', 'inbox', 'backlog', 'backlog.tenantWorkspace',
   'backlog.tenantWorkspace.lowWater', 'backlog.tenantWorkspace.softHighWater', 'backlog.tenantWorkspace.hardLimit',
   'backlog.tenantWorkspace.shardCount', 'backlog.database', 'backlog.database.lowWater', 'backlog.database.softHighWater',
@@ -105,3 +106,16 @@ test('unknown inline credential never appears in error fields', () => {
     return true;
   });
 });
+
+for (const value of [0, -1, 1.5, '3', undefined, null, NaN, Infinity, -Infinity]) {
+  test(`invalid maxFlowToFlowChainDepth ${String(value)}`, () => {
+    rejects('maxFlowToFlowChainDepth', value, 'INVALID_VALUE');
+  });
+}
+for (const depth of [1, 5, Number.MAX_SAFE_INTEGER + 1]) {
+  test(`preserves explicit maxFlowToFlowChainDepth ${depth} without an upper bound`, () => {
+    const input = fixture();
+    input.maxFlowToFlowChainDepth = depth;
+    assert.equal(parseEventDeliveryConfig(input).maxFlowToFlowChainDepth, depth);
+  });
+}
