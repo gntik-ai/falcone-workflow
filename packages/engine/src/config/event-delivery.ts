@@ -14,6 +14,10 @@ export const EVENT_DELIVERY_DEFAULTS = Object.freeze({
 });
 
 export interface EventDeliveryConfig {
+  /** Bounds flow-to-flow chain depth for EVT-05; required, with no default.
+   * Provisional pending M0 measurement, per the design's provisional-numbers decision.
+   */
+  readonly maxFlowToFlowChainDepth: number;
   /** Unitless schema version, exactly 1. */
   readonly version: typeof EVENT_DELIVERY_CONFIG_VERSION;
   readonly relay: {
@@ -113,7 +117,11 @@ function string(value: unknown, path: string): string {
 
 /** Parse configuration without I/O, returning a detached, deeply frozen value. */
 export function parseEventDeliveryConfig(input: unknown): EventDeliveryConfig {
-  const root = object(input, '$', ['version', 'relay', 'kafka', 'consumers', 'inbox', 'backlog']);
+  const root = object(input, '$', ['version', 'relay', 'kafka', 'consumers', 'inbox', 'backlog', 'maxFlowToFlowChainDepth']);
+  const maxFlowToFlowChainDepth = required(root, 'maxFlowToFlowChainDepth', 'maxFlowToFlowChainDepth');
+  if (typeof maxFlowToFlowChainDepth !== 'number' || !Number.isInteger(maxFlowToFlowChainDepth) || maxFlowToFlowChainDepth < 1) {
+    fail('INVALID_VALUE', 'maxFlowToFlowChainDepth');
+  }
   const version = required(root, 'version', 'version');
   number(version, 'version');
   if (version !== EVENT_DELIVERY_CONFIG_VERSION) fail('UNSUPPORTED_VERSION', 'version');
@@ -157,5 +165,5 @@ export function parseEventDeliveryConfig(input: unknown): EventDeliveryConfig {
   const database = counts('database', ['softHighWater', 'lowWater', 'refreshIntervalMs']);
   if (database.lowWater >= database.softHighWater) fail('INCONSISTENT', 'backlog.database.lowWater');
   if (database.refreshIntervalMs < 1) fail('INCONSISTENT', 'backlog.database.refreshIntervalMs');
-  return Object.freeze({ version: EVENT_DELIVERY_CONFIG_VERSION, relay, kafka, consumers, inbox, backlog: Object.freeze({ tenantWorkspace, database }) });
+  return Object.freeze({ version: EVENT_DELIVERY_CONFIG_VERSION, maxFlowToFlowChainDepth, relay, kafka, consumers, inbox, backlog: Object.freeze({ tenantWorkspace, database }) });
 }
