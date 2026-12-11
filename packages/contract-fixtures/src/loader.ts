@@ -1,4 +1,4 @@
-import { INSPECTED_FALCONE_COMMIT, validateMatrix, type CompatibilityMatrix, type MatrixEntry } from "./matrix-schema.js";
+import { MatrixValidationError, INSPECTED_FALCONE_COMMIT, validateMatrix, type CompatibilityMatrix, type MatrixEntry } from "./matrix-schema.js";
 export * from "./matrix-schema.js";
 export { assertRedacted } from "./redaction.js";
 
@@ -11,9 +11,19 @@ const matrices: unknown[] = [{
 
 export function createLoader(input: readonly unknown[]) {
   const versions = new Map<string, CompatibilityMatrix>();
-  for (const value of input) {
-    const matrix = validateMatrix(value);
-    if (versions.has(matrix.matrixVersion)) throw new Error("Duplicate matrix version");
+  for (const [inputIndex, value] of input.entries()) {
+    let matrix: CompatibilityMatrix;
+    try { matrix = validateMatrix(value); }
+    catch (error) {
+      if (error instanceof MatrixValidationError) error.inputIndex = inputIndex;
+      throw error;
+    }
+    if (versions.has(matrix.matrixVersion)) {
+      const error = new MatrixValidationError("DUPLICATE_VERSION", "Duplicate matrix version");
+      error.inputIndex = inputIndex;
+      error.field = "matrixVersion";
+      throw error;
+    }
     versions.set(matrix.matrixVersion, matrix);
   }
   return {

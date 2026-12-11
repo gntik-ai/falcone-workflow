@@ -29,3 +29,20 @@ Validation errors never echo rejected values.
 Build and tests reuse the existing engine package's installed TypeScript toolchain;
 no additional dependencies are required. The package's compiled ESM and declarations
 are self-contained and need no runtime dependencies.
+
+`validateMatrix` throws `MatrixValidationError` (an `Error`) for schema and
+redaction failures. Its additive, enumerable properties are a stable `code`,
+`field` (a fixed schema field name), and, for entry schema failures, a zero-based
+`entryIndex`. `createLoader` also sets the zero-based `inputIndex` of the failing
+matrix, including duplicate matrix versions (`DUPLICATE_VERSION`, `matrixVersion`).
+For example, an invalid area has `code: "INVALID_AREA"`, `field: "area"` and an
+`entryIndex`; mismatched deployed evidence has `code: "EVIDENCE_BASELINE"` and
+`field: "evidence.baseline"`.
+
+Key-set mismatches use `SCHEMA_FIELDS` and identify the containing schema as
+`matrix`, `entry` or `evidence`, including missing blocker metadata. They never
+name unknown keys. Nested fixture schema failures identify `fixture`, without
+payload paths. Redaction failures use `REDACTION` and `matrix`, with no entry
+index or sensitive path. Diagnostics never contain rejected values or arbitrary
+payload keys. Direct validation has no input index; lookup errors remain generic
+`Error` instances. Existing schema validation order and acceptance rules apply.
