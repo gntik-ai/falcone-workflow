@@ -52,6 +52,25 @@ test("evidence distinguishes inspected code from deployed observations", () => {
   Object.assign(matrix.entries[0]!.evidence, { readOnly: false });
   assert.throws(() => validateMatrix(matrix));
 });
+test("schema accepts supported areas and preserves invalid area diagnostics", () => {
+  for (const area of ["route", "DSL", "error", "role", "schedule", "monitoring", "task envelope"]) {
+    const matrix = sample();
+    Object.assign(matrix.entries[0]!, { area });
+    assert.equal(validateMatrix(matrix).entries[0]!.area, area);
+  }
+  for (const area of ["unknown", "dsl", "", null, undefined, 1, {}, ["route"]]) {
+    const matrix = sample();
+    Object.assign(matrix.entries[0]!, { area });
+    assert.throws(() => validateMatrix(matrix), error => {
+      assert.ok(error instanceof MatrixValidationError);
+      assert.equal(error.code, "INVALID_AREA");
+      assert.equal(error.message, "Invalid area");
+      assert.equal(error.field, "area");
+      assert.equal(error.entryIndex, 0);
+      return true;
+    });
+  }
+});
 test("schema rejects unknown fields, areas, duplicate ids, and versions", () => {
   for (const change of [{ schemaVersion: 2 }, { unexpected: true }]) assert.throws(() => validateMatrix({ ...sample(), ...change }));
   const matrix = sample();
