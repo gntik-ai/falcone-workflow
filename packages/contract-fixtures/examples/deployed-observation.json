@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "matrixVersion": "authoring-deployed-observation-v1",
+  "inspectedFalconeCommit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+  "deployedBaseline": "synthetic-image:authoring-example",
+  "entries": [
+    {
+      "id": "synthetic-deployed-observation",
+      "area": "error",
+      "classification": "intentionally versioned",
+      "evidence": {
+        "kind": "deployed observation",
+        "baseline": "synthetic-image:authoring-example",
+        "observation": "Synthetic read-only response inspection; no deployment was observed.",
+        "readOnly": true
+      },
+      "fixture": {
+        "tenantId": "<redacted:tenant>",
+        "workspace_id": "<redacted:workspace>",
+        "runId": "<redacted:run>",
+        "credentialRef": "<redacted:credential-reference>",
+        "payload": {
+          "items": [
+            {
+              "body": [
+                "<redacted:body>"
+              ]
+            }
+          ]
+        },
+        "expected": {
+          "status": 202,
+          "outcome": "accepted"
+        }
+      }
+    }
+  ]
+}

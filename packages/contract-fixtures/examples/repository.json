@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "matrixVersion": "authoring-repository-v1",
+  "inspectedFalconeCommit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+  "deployedBaseline": null,
+  "entries": [
+    {
+      "id": "synthetic-repository",
+      "area": "route",
+      "classification": "preserved",
+      "evidence": {
+        "kind": "repository",
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "test/synthetic/contract-example.ts"
+      },
+      "fixture": {
+        "tenantId": "<redacted:tenant>",
+        "workspace_id": "<redacted:workspace>",
+        "runId": "<redacted:run>",
+        "credentialRef": "<redacted:credential-reference>",
+        "payload": {
+          "items": [
+            {
+              "body": [
+                "<redacted:body>"
+              ]
+            }
+          ]
+        },
+        "expected": {
+          "status": 202,
+          "outcome": "accepted"
+        }
+      }
+    }
+  ]
+}

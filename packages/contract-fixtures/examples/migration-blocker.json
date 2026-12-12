@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "matrixVersion": "authoring-migration-blocker-v1",
+  "inspectedFalconeCommit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+  "deployedBaseline": null,
+  "entries": [
+    {
+      "id": "synthetic-migration-blocker",
+      "area": "task envelope",
+      "classification": "migration blocker",
+      "evidence": {
+        "kind": "repository",
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "test/synthetic/contract-example.ts"
+      },
+      "fixture": {
+        "tenantId": "<redacted:tenant>",
+        "workspace_id": "<redacted:workspace>",
+        "runId": "<redacted:run>",
+        "credentialRef": "<redacted:credential-reference>",
+        "payload": {
+          "items": [
+            {
+              "body": [
+                "<redacted:body>"
+              ]
+            }
+          ]
+        },
+        "expected": {
+          "status": 202,
+          "outcome": "accepted"
+        }
+      },
+      "owner": "synthetic-compatibility-team",
+      "resolution": "Synthetic example: define and verify an idempotency contract before enabling migration."
+    }
+  ]
+}
