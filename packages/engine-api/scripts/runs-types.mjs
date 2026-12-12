@@ -8,13 +8,17 @@ await SwaggerParser.validate(structuredClone(document), { resolve: { external: f
 // Deliberately support only the schema vocabulary used by this contract. New
 // constructs must gain generation support instead of silently weakening types.
 function type(schema) {
-  const supported = new Set(['$ref', 'type', 'enum', 'properties', 'required', 'additionalProperties', 'description', 'minLength', 'pattern', 'format', 'x-apiVersion']);
+  const supported = new Set(['$ref', 'type', 'enum', 'properties', 'required', 'additionalProperties', 'description', 'minLength', 'pattern', 'format', 'x-apiVersion', 'oneOf', 'items', 'minItems']);
   for (const key of Object.keys(schema)) {
     if (!supported.has(key)) throw new Error(`Unsupported generation keyword: ${key}`);
   }
   if (schema.$ref) return schema.$ref.split('/').at(-1);
+  if (schema.oneOf) return schema.oneOf.map(branch => '(' + type(branch) + ')').join(' | ');
   if (schema.enum) return schema.enum.map(value => JSON.stringify(value)).join(' | ');
-  if (schema.type === 'string') return 'string';
+  if (['string', 'number', 'boolean'].includes(schema.type)) return schema.type;
+  if (schema.type === 'integer') return 'number';
+  if (schema.type === 'array') return 'Array<' + type(schema.items) + '>';
+  if (schema.type === 'object' && typeof schema.additionalProperties === 'object') return 'Record<string, ' + type(schema.additionalProperties) + '>';
   if (schema.type === 'object' && schema.additionalProperties === false) {
     return `{\n${Object.entries(schema.properties).map(([name, value]) => `  ${JSON.stringify(name)}${schema.required?.includes(name) ? '' : '?'}: ${type(value)};`).join('\n')}\n}`;
   }
