@@ -2,7 +2,8 @@ import { assertRedacted } from "./redaction.js";
 
 export const INSPECTED_FALCONE_COMMIT = "47674add95223e6ccd7f6f0dcd11106469a0a30e";
 export const MATRIX_SCHEMA_VERSION = 1;
-export type Area = "route" | "DSL" | "error" | "role" | "schedule" | "monitoring" | "task envelope";
+const SUPPORTED_AREAS = ["route", "DSL", "error", "role", "schedule", "monitoring", "task envelope"] as const;
+export type Area = typeof SUPPORTED_AREAS[number];
 export type Evidence =
   | { kind: "repository"; commit: string; path: string }
   | { kind: "deployed observation"; baseline: string; observation: string; readOnly: true };
@@ -76,7 +77,7 @@ export function validateMatrix(value: unknown): CompatibilityMatrix {
       if (ids.has(entry.id)) throw new MatrixValidationError("DUPLICATE_ID", "Duplicate entry id");
       ids.add(entry.id);
       field = "area";
-      if (!["route", "DSL", "error", "role", "schedule", "monitoring", "task envelope"].includes(entry.area as string)) throw new MatrixValidationError("INVALID_AREA", "Invalid area");
+      if (!SUPPORTED_AREAS.includes(entry.area as Area)) throw new MatrixValidationError("INVALID_AREA", "Invalid area");
       field = "classification";
       if (!["preserved", "intentionally versioned", "migration blocker"].includes(entry.classification as string)) throw new MatrixValidationError("INVALID_CLASSIFICATION", "Invalid classification");
       if (blocker) { field = "owner"; nonempty(entry.owner); field = "resolution"; nonempty(entry.resolution); }
