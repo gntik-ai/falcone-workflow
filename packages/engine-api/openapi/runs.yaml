@@ -78,11 +78,18 @@
             "x-start-variant": "retryable_unavailable"
           },
           "422": {
-            "description": "Unknown compiled plan or unsupported published definition version; no run committed.",
+            "description": "Unknown compiled plan, unsupported published definition version, or start labels/attributes exceed workspace limits; no run committed.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StartRejection"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/StartRejection"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AttributesLimitExceeded"
+                    }
+                  ]
                 }
               }
             },
@@ -182,6 +189,18 @@
             "type": "string",
             "pattern": "^sha256:[a-f0-9]{64}$",
             "description": "Pinned compiled plan for this flow and published version."
+          },
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "attributes": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/StartAttribute"
+            }
           }
         }
       },
@@ -304,6 +323,218 @@
             "enum": [
               "not_found"
             ]
+          }
+        }
+      },
+      "StartAttribute": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "value"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "string"
+                ]
+              },
+              "value": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "value"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "number"
+                ]
+              },
+              "value": {
+                "type": "number"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "value"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "boolean"
+                ]
+              },
+              "value": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "value"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "datetime"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        ]
+      },
+      "AttributesLimitViolation": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "field",
+              "kind",
+              "limit",
+              "actual"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "labels",
+                  "attributes"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "attribute_count"
+                ]
+              },
+              "key": {
+                "type": "string"
+              },
+              "limit": {
+                "type": "integer"
+              },
+              "actual": {
+                "type": "integer"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "field",
+              "kind",
+              "limit",
+              "actual",
+              "key"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "labels",
+                  "attributes"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "key_length"
+                ]
+              },
+              "key": {
+                "type": "string"
+              },
+              "limit": {
+                "type": "integer"
+              },
+              "actual": {
+                "type": "integer"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "field",
+              "kind",
+              "limit",
+              "actual",
+              "key"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "labels",
+                  "attributes"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "value_size"
+                ]
+              },
+              "key": {
+                "type": "string"
+              },
+              "limit": {
+                "type": "integer"
+              },
+              "actual": {
+                "type": "integer"
+              }
+            }
+          }
+        ]
+      },
+      "AttributesLimitExceeded": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "violations"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "attributes_limit_exceeded"
+            ]
+          },
+          "violations": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/AttributesLimitViolation"
+            }
           }
         }
       }
