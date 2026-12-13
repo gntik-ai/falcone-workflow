@@ -11,7 +11,7 @@ export function startRuntime(options: {
   listen?: boolean;
   log?: (line: string) => void;
 } = {}) {
-  const config = loadRuntimeConfig(options.env);
+  const config = loadRuntimeConfig(options.env, undefined, options.log);
   const check = options.databaseCheck ?? (async () => ({ reachable: false, runtimeRole: false, schemaCompatible: false }));
   const server = createServer(async (request, response) => {
     response.setHeader('content-type', 'application/json');

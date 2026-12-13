@@ -9,6 +9,8 @@ contract and is not accepted as environment keys by this loader.
 
 | Keys | Roles | Required / default |
 | --- | --- | --- |
+| FW_PROFILE | all | `production`; only exact `test` selects the test profile; other values use production |
+| FW_TEST_TIMER_CLOCK_OFFSET_MS | engine | Unset; provisional non-negative safe integer milliseconds, test profile only |
 | FW_CONFIG_VERSION | all | Required, exactly `1` |
 | FW_ROLE | all | Required: `engine`, `worker`, `evaluator` |
 | FW_HEALTH_PORT / FW_METRICS_PORT | all | 8080 / 9090, provisional |
@@ -30,7 +32,7 @@ contract and is not accepted as environment keys by this loader.
 Every numeric default is explicitly marked `provisional: true` in
 `RUNTIME_DEFAULTS`, pending M0 measurement (ADR-0013). Version 1 is a protocol
 identifier, not a capacity default. Numbers must be safe decimal integers;
-ports must be 1–65535 and other counts/durations positive except headroom.
+ports must be 1–65535 and other counts/durations positive except headroom and the test timer offset.
 Writable path duplicates are compared after path normalization.
 No directories are created and no writable filesystem is assumed by the loader.
 The chart/container task owns read-only-root qualification and Secret provenance.
@@ -49,8 +51,9 @@ resolution errors become `CREDENTIAL_FILE_ERROR` without the underlying error.
 Passwords and usernames are redacting wrappers with an explicit `reveal()` for
 the future database adapter. JSON/inspect dumps redact these fields and endpoint
 strings. `dumpRuntimeConfig` is the supported diagnostic dump. Do not explicitly
-reveal credentials into logs. Startup logs contain only event, version, role and
-hold status. No resolved credentials belong in workflow state/history.
+reveal credentials into logs. Startup logs contain event, version, role and hold
+status, plus the active timer clock offset when configured in the test profile.
+No resolved credentials belong in workflow state/history.
 
 Every role rejects these exact inputs with `MIGRATION_CREDENTIAL_FORBIDDEN`:
 
@@ -85,3 +88,13 @@ Readiness and the startup log report `dispatchHold` (false for other roles).
 **Dispatch hold currently only reports intent; it does not stop dispatch.**
 Claim/timer/admission/outbox loops and restored-dispatch reconciliation will
 honour the hold in later tasks. Hold does not make readiness fail.
+
+## Test timer clock offset
+
+`FW_TEST_TIMER_CLOCK_OFFSET_MS` reserves a provisional offset for timer due
+evaluation only; this change does not apply the offset to timers. It must never
+affect lease, heartbeat or fencing checks, which use database time. A configured
+offset (including zero) fails with `RuntimeConfigError` (`INVALID_VALUE`) unless
+`FW_PROFILE` is exactly `test`. Malformed, negative or unsafe integers also fail.
+Successful test-profile loading logs `test_timer_clock_offset_configured` with
+`testTimerClockOffsetMs`. Leaving the key unset emits no offset log.
