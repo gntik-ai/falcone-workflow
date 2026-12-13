@@ -1,0 +1,63 @@
+{
+  "id": "schedules.cron-text",
+  "area": "schedule",
+  "classification": "preserved",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs"
+  },
+  "fixture": {
+    "operation": "cron-text",
+    "behavior": "Pass original trigger.schedule unchanged as the single cronExpressions element at registration. Responses prefer nonempty original strings from latest published cron triggers in declaration order; no trimming or rewriting. Lookup failure is best effort.",
+    "examples": [
+      {
+        "published": [
+          "  */5 * * * *  "
+        ],
+        "sdk": [
+          "0 * * * *"
+        ],
+        "expected": [
+          "  */5 * * * *  "
+        ]
+      },
+      {
+        "published": [],
+        "sdk": [
+          "0 * * * *"
+        ],
+        "expected": [
+          "0 * * * *"
+        ]
+      },
+      {
+        "published": [],
+        "sdk": [],
+        "expected": []
+      }
+    ],
+    "documentationDifferences": [
+      "Documentation says unresolved published cron gives []; code falls back to SDK cronExpressions.",
+      "Documentation says paused implies empty nextActionTimes; code maps supplied times without checking paused."
+    ],
+    "citations": [
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs",
+        "lines": [
+          360,
+          370
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs",
+        "lines": [
+          1339,
+          1397
+        ]
+      }
+    ]
+  }
+}

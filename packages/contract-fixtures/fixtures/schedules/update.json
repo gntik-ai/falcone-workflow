@@ -1,0 +1,100 @@
+{
+  "id": "schedules.update",
+  "area": "schedule",
+  "classification": "preserved",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs"
+  },
+  "fixture": {
+    "operation": "update",
+    "surface": "publication lifecycle; no standalone schedule HTTP create/update route",
+    "method": "POST",
+    "route": "/v1/flows/workspaces/{workspaceId}/flows/{flowId}/versions",
+    "roles": [
+      "tenant_owner",
+      "tenant_admin",
+      "workspace_owner",
+      "workspace_admin",
+      "platform_admin",
+      "superadmin"
+    ],
+    "identity": "Verified tenant and workspace; one schedule per flow.",
+    "identifierFormat": "{tenantId}:{workspaceId}:{flowId}",
+    "statusCodes": {
+      "success": [
+        201
+      ],
+      "errors": [
+        400,
+        401,
+        403,
+        404,
+        422,
+        429,
+        500,
+        502
+      ]
+    },
+    "errorEnvelope": [
+      "code:string",
+      "message:string"
+    ],
+    "responseSchema": [
+      "flowId:string",
+      "version:number",
+      "createdAt:timestamp",
+      "triggers?:{cron:string[],webhooks:array,events:array}"
+    ],
+    "gatewayResponse": {
+      "created": false,
+      "updated": true
+    },
+    "behavior": "Publish commits version before registration. Any create error falls back to update in place (not only already-exists); replaces spec/action and merges policies. Prior executions retain pinned version. Registration failure becomes 502 TRIGGER_REGISTRATION_FAILED; version remains durable. Without registry publication succeeds without triggers.",
+    "defaults": {
+      "overlap": "skip",
+      "catchupWindow": "1m"
+    },
+    "citations": [
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs",
+        "lines": [
+          360,
+          386
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs",
+        "lines": [
+          575,
+          595
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs",
+        "lines": [
+          1274,
+          1313
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/server.mjs",
+        "lines": [
+          795,
+          796
+        ]
+      }
+    ],
+    "errorBehavior": [
+      "400 FLOW_DEFINITION_INVALID for schema validation failure; 422 FLOW_VALIDATION_FAILED for semantic validation failure (INVALID_YAML for unparseable stored draft).",
+      "401 UNAUTHENTICATED without tenant/workspace identity; 403 FORBIDDEN without a write-capable role; request-gate cross-tenant workspace denial precedes handler.",
+      "404 FLOW_NOT_FOUND for missing definition; 429 QUOTA_EXCEEDED for published-version quota breach.",
+      "502 TRIGGER_REGISTRATION_FAILED after version commit if registration or swapping throws; unexpected failures use 500 CONTROL_PLANE_ERROR."
+    ]
+  }
+}

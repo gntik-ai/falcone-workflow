@@ -1,0 +1,40 @@
+{
+  "id": "schedules.reconnect",
+  "area": "schedule",
+  "classification": "preserved",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs"
+  },
+  "fixture": {
+    "operation": "reconnect",
+    "behavior": "Share pending connection attempts; cache success; clear rejected memo including synchronous factory throws. Next request retries without registry replacement. Directly injected client bypasses factory.",
+    "failure": {
+      "status": 503,
+      "code": "TEMPORAL_UNAVAILABLE",
+      "message": "Temporal is unavailable"
+    },
+    "logging": "Original error logged server-side; sanitized error returned to caller.",
+    "boundaries": "Connected-client operation failures and create/update fallback are unchanged. Missing gateway remains 501; missing schedule remains 404.",
+    "historical": "Proposal describes poisoned boot-time promise and 500 CONTROL_PLANE_ERROR; pinned registry already implements the recovery fix.",
+    "citations": [
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs",
+        "lines": [
+          341,
+          358
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "openspec/changes/fix-989-schedule-temporal-reconnect/proposal.md",
+        "lines": [
+          1,
+          32
+        ]
+      }
+    ]
+  }
+}
