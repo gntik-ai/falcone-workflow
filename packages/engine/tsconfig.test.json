@@ -2,13 +2,14 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "rootDir": ".",
-    "outDir": "test/dist"
+    "outDir": "dist/test-build"
   },
   "include": [
     "src/**/*.ts",
     "test/**/*.ts"
   ],
   "exclude": [
+    "dist",
     "test/dist"
   ]
 }

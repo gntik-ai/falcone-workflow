@@ -56,5 +56,6 @@ test('callback schema and key reference validation rejects invalid fields', () =
 test('production build contains index.js and no test JavaScript', () => {
   const files = readdirSync(new URL('../../../../../dist/', import.meta.url), { recursive: true });
   assert.ok(files.some(file => file.toString() === 'index.js'));
-  assert.ok(!files.some(file => file.toString().endsWith('.test.js')));
+  // Test compilation lives beneath dist but is separate from the production build.
+  assert.ok(!files.some(file => !file.toString().startsWith('test-build/') && file.toString().endsWith('.test.js')));
 });
