@@ -1,0 +1,96 @@
+{
+  "id": "catalog.catalog",
+  "area": "route",
+  "classification": "preserved",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs"
+  },
+  "fixture": {
+    "operation": "catalog",
+    "method": "GET",
+    "route": "/v1/flows/workspaces/{workspaceId}/task-types",
+    "statusCode": 200,
+    "request": {
+      "headers": {
+        "accept": "application/json"
+      },
+      "parameters": {}
+    },
+    "response": {
+      "items": [
+        {
+          "id": "functions.invoke",
+          "label": "Invoke Function",
+          "category": "compute",
+          "inputSchema": {
+            "$id": "flows/activity/functions.invoke/input",
+            "type": "object",
+            "required": [
+              "actionId"
+            ],
+            "properties": {
+              "actionId": {
+                "type": "string"
+              },
+              "params": {
+                "type": "object"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "responseSchema": {
+      "items": [
+        "id:string",
+        "label:string",
+        "category:string",
+        "inputSchema:object"
+      ]
+    },
+    "errorEnvelope": {
+      "code": "string",
+      "message": "string",
+      "errors": "optional diagnostic array for client validation errors"
+    },
+    "errors": [
+      {
+        "status": 401,
+        "code": "UNAUTHENTICATED"
+      },
+      {
+        "status": 500,
+        "code": "CONTROL_PLANE_ERROR"
+      }
+    ],
+    "roleOutcome": "401 without identity; authenticated identity allowed without definition-write role.",
+    "identifiers": "tenantId and workspaceId from verified identity; flowId from path or create flow_id/flowId, otherwise server UUID.",
+    "citations": [
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs"
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/server.mjs",
+        "lines": [
+          780,
+          797
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-task-types.mjs"
+      }
+    ],
+    "responseNote": "Representative functions.invoke descriptor; registry fixture enumerates all shipped task types.",
+    "provenance": {
+      "kind": "source-derived",
+      "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+      "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs"
+    }
+  }
+}

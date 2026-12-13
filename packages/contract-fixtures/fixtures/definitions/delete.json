@@ -1,0 +1,89 @@
+{
+  "id": "definitions.delete",
+  "area": "route",
+  "classification": "preserved",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs"
+  },
+  "fixture": {
+    "operation": "delete",
+    "method": "DELETE",
+    "route": "/v1/flows/workspaces/{workspaceId}/flows/{flowId}",
+    "statusCode": 200,
+    "request": {
+      "headers": {
+        "accept": "application/json"
+      },
+      "parameters": {}
+    },
+    "response": {
+      "removed": true
+    },
+    "responseSchema": [
+      "removed:boolean"
+    ],
+    "errorEnvelope": {
+      "code": "string",
+      "message": "string",
+      "errors": "optional diagnostic array for client validation errors"
+    },
+    "errors": [
+      {
+        "status": 401,
+        "code": "UNAUTHENTICATED"
+      },
+      {
+        "status": 403,
+        "code": "FORBIDDEN"
+      },
+      {
+        "status": 404,
+        "code": "FLOW_NOT_FOUND"
+      },
+      {
+        "status": 409,
+        "code": "FLOW_HAS_ACTIVE_EXECUTIONS"
+      },
+      {
+        "status": 500,
+        "code": "CONTROL_PLANE_ERROR"
+      }
+    ],
+    "roleOutcome": "401 without identity; 403 for API-key identity or missing write-capable role before store access; write-capable user allowed.",
+    "identifiers": "tenantId and workspaceId from verified identity; flowId from path or create flow_id/flowId, otherwise server UUID.",
+    "citations": [
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs"
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/server.mjs",
+        "lines": [
+          780,
+          797
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/auth-roles.mjs"
+      }
+    ],
+    "behavior": "Check active executions before deletion; deregister triggers after audited deletion; deregistration failure is logged and deletion acknowledged.",
+    "provenance": {
+      "kind": "source-derived",
+      "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+      "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs"
+    },
+    "writeCapableRoles": [
+      "tenant_owner",
+      "tenant_admin",
+      "workspace_owner",
+      "workspace_admin",
+      "platform_admin",
+      "superadmin"
+    ]
+  }
+}

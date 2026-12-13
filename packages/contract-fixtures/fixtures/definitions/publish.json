@@ -1,0 +1,110 @@
+{
+  "id": "definitions.publish",
+  "area": "route",
+  "classification": "preserved",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs"
+  },
+  "fixture": {
+    "operation": "publish",
+    "method": "POST",
+    "route": "/v1/flows/workspaces/{workspaceId}/flows/{flowId}/versions",
+    "statusCode": 201,
+    "request": {
+      "headers": {
+        "accept": "application/json"
+      },
+      "parameters": {}
+    },
+    "response": {
+      "flowId": "fixture-flow",
+      "version": 1,
+      "createdAt": "2026-10-22T00:00:00.000Z"
+    },
+    "responseSchema": [
+      "flowId:string",
+      "version:number",
+      "createdAt:timestamp",
+      "triggers?:object"
+    ],
+    "errorEnvelope": {
+      "code": "string",
+      "message": "string",
+      "errors": "optional diagnostic array for client validation errors"
+    },
+    "errors": [
+      {
+        "status": 401,
+        "code": "UNAUTHENTICATED"
+      },
+      {
+        "status": 403,
+        "code": "FORBIDDEN"
+      },
+      {
+        "status": 404,
+        "code": "FLOW_NOT_FOUND"
+      },
+      {
+        "status": 400,
+        "code": "FLOW_DEFINITION_INVALID"
+      },
+      {
+        "status": 422,
+        "code": "INVALID_YAML"
+      },
+      {
+        "status": 422,
+        "code": "FLOW_VALIDATION_FAILED"
+      },
+      {
+        "status": 429,
+        "code": "QUOTA_EXCEEDED"
+      },
+      {
+        "status": 502,
+        "code": "TRIGGER_REGISTRATION_FAILED"
+      },
+      {
+        "status": 500,
+        "code": "CONTROL_PLANE_ERROR"
+      }
+    ],
+    "roleOutcome": "401 without identity; 403 for API-key identity or missing write-capable role before store access; write-capable user allowed.",
+    "identifiers": "tenantId and workspaceId from verified identity; flowId from path or create flow_id/flowId, otherwise server UUID.",
+    "citations": [
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs"
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/server.mjs",
+        "lines": [
+          780,
+          797
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/auth-roles.mjs"
+      }
+    ],
+    "behavior": "Validate stored draft; insert immutable version before trigger registration. Registration failure leaves durable version; old runs retain pinned versions.",
+    "provenance": {
+      "kind": "source-derived",
+      "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+      "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs"
+    },
+    "writeCapableRoles": [
+      "tenant_owner",
+      "tenant_admin",
+      "workspace_owner",
+      "workspace_admin",
+      "platform_admin",
+      "superadmin"
+    ]
+  }
+}
