@@ -1,0 +1,54 @@
+{
+  "id": "legacy-semantics.absent-policy",
+  "area": "DSL",
+  "classification": "preserved",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "packages/internal-contracts/src/flow-definition-mapping.json"
+  },
+  "fixture": {
+    "apiVersion": "v1.0",
+    "category": "absent-policy-retry-timeout-defaults",
+    "sourceOnly": true,
+    "observed": "Ordinary tasks omit retry options when no policy is supplied, delegating retries to SDK defaults. startToCloseTimeout is one minute; scheduleToCloseTimeout and heartbeatTimeout are omitted. No numeric SDK retry defaults are asserted by these sources. The llm.batch patched path has separate phase policies.",
+    "citations": [
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "packages/internal-contracts/src/flow-definition-mapping.json",
+        "lines": [
+          35,
+          44
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/workflow-worker/src/shared/mapping.ts",
+        "lines": [
+          76,
+          100
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/workflow-worker/src/workflows/DslInterpreterWorkflow.ts",
+        "lines": [
+          219,
+          239
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/workflow-worker/src/workflows/DslInterpreterWorkflow.ts",
+        "lines": [
+          243,
+          278
+        ]
+      }
+    ],
+    "retry": "SDK default (option omitted)",
+    "startToCloseTimeout": "1 minute",
+    "scheduleToCloseTimeout": null,
+    "heartbeatTimeout": null
+  }
+}

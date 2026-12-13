@@ -1,0 +1,36 @@
+{
+  "id": "legacy-semantics.overlap-buffer",
+  "area": "schedule",
+  "classification": "preserved",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs"
+  },
+  "fixture": {
+    "apiVersion": "v1.0",
+    "category": "overlap-alias-normalisation",
+    "sourceOnly": true,
+    "observed": "Registry maps the DSL name to the SDK enum.",
+    "citations": [
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs",
+        "lines": [
+          68,
+          68
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs",
+        "lines": [
+          75,
+          80
+        ]
+      }
+    ],
+    "overlapName": "buffer",
+    "canonical": "BUFFER_ONE"
+  }
+}
