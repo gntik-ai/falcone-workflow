@@ -1,0 +1,431 @@
+{
+  "provenance": "source-derived",
+  "repository": "gntik-ai/falcone",
+  "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+  "deployedBaseline": null,
+  "scope": "Raw Temporal SDK and server compatibility is out of scope under ADR-0001 D3. Falcone workflow API and DSL are the public contract.",
+  "adr": "docs/adr/0001-native-falcone-workflow.md",
+  "openQuestion": "Do callers outside the pinned Falcone repository call Temporal directly? Complete deployed inventory is unverified; MIG-01 records the deployed baseline.",
+  "callers": [
+    {
+      "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "resolutionKind": "move behind the facade",
+      "resolution": "Move this integration behind the WorkflowBackend facade and backend locator; route existing Temporal runs to the legacy backend until they drain.",
+      "note": "Workflow lifecycle, reconciliation and history client."
+    },
+    {
+      "path": "apps/control-plane-executor/src/runtime/flow-monitoring-executor.mjs",
+      "area": "monitoring",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "resolutionKind": "move behind the facade",
+      "resolution": "Move this integration behind the WorkflowBackend facade and backend locator; route existing Temporal runs to the legacy backend until they drain.",
+      "note": "Injected SDK history/describe client for SSE projection."
+    },
+    {
+      "path": "apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs",
+      "area": "schedule",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "resolutionKind": "move behind the facade",
+      "resolution": "Move this integration behind the WorkflowBackend facade and backend locator; route existing Temporal runs to the legacy backend until they drain.",
+      "note": "Injected SDK schedule CRUD, pause/resume and trigger client."
+    },
+    {
+      "path": "apps/control-plane-executor/src/runtime/main.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "resolutionKind": "move behind the facade",
+      "resolution": "Move this integration behind the WorkflowBackend facade and backend locator; route existing Temporal runs to the legacy backend until they drain.",
+      "note": "Separate monitoring and schedule client factories and frontend address wiring."
+    },
+    {
+      "path": "apps/workflow-worker/src/activities/catalog.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain the pinned legacy worker integration until its Temporal runs drain, then retire it. Port required behavior to native engine-neutral contracts in falcone-workflow; do not emulate the Temporal SDK.",
+      "note": "Activity Context used by task dispatch."
+    },
+    {
+      "path": "apps/workflow-worker/src/activities/cron-execution-token.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain the pinned legacy worker integration until its Temporal runs drain, then retire it. Port required behavior to native engine-neutral contracts in falcone-workflow; do not emulate the Temporal SDK.",
+      "note": "Activity Context used by cron credential minting."
+    },
+    {
+      "path": "apps/workflow-worker/src/activities/errors.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain the pinned legacy worker integration until its Temporal runs drain, then retire it. Port required behavior to native engine-neutral contracts in falcone-workflow; do not emulate the Temporal SDK.",
+      "note": "Temporal ApplicationFailure conversion."
+    },
+    {
+      "path": "apps/workflow-worker/src/activities/execution-token-ref.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain the pinned legacy worker integration until its Temporal runs drain, then retire it. Port required behavior to native engine-neutral contracts in falcone-workflow; do not emulate the Temporal SDK.",
+      "note": "Activity Context used for authoritative execution credential lineage."
+    },
+    {
+      "path": "apps/workflow-worker/src/activities/index.ts",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain the pinned legacy worker integration until its Temporal runs drain, then retire it. Port required behavior to native engine-neutral contracts in falcone-workflow; do not emulate the Temporal SDK.",
+      "note": "Legacy/harness activity ApplicationFailure binding."
+    },
+    {
+      "path": "apps/workflow-worker/src/activities/large-task-run.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain the pinned legacy worker integration until its Temporal runs drain, then retire it. Port required behavior to native engine-neutral contracts in falcone-workflow; do not emulate the Temporal SDK.",
+      "note": "Legacy large-task activity heartbeat, cancellation and errors."
+    },
+    {
+      "path": "apps/workflow-worker/src/activities/llm-batch.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain the pinned legacy worker integration until its Temporal runs drain, then retire it. Port required behavior to native engine-neutral contracts in falcone-workflow; do not emulate the Temporal SDK.",
+      "note": "LLM batch activity context, heartbeat and errors."
+    },
+    {
+      "path": "apps/workflow-worker/src/shared/mapping.ts",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain the pinned legacy worker integration until its Temporal runs drain, then retire it. Port required behavior to native engine-neutral contracts in falcone-workflow; do not emulate the Temporal SDK.",
+      "note": "Type-only Temporal Duration dependency; no runtime connection."
+    },
+    {
+      "path": "apps/workflow-worker/src/worker.ts",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain the pinned legacy worker integration until its Temporal runs drain, then retire it. Port required behavior to native engine-neutral contracts in falcone-workflow; do not emulate the Temporal SDK.",
+      "note": "Worker NativeConnection, client Connection and ancestry describe/list calls."
+    },
+    {
+      "path": "apps/workflow-worker/src/workflows/DslInterpreterWorkflow.ts",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain the pinned legacy worker integration until its Temporal runs drain, then retire it. Port required behavior to native engine-neutral contracts in falcone-workflow; do not emulate the Temporal SDK.",
+      "note": "DSL interpreter workflow primitives and Temporal Duration type."
+    },
+    {
+      "path": "spikes/add-flows-adr-temporal-spikes/docker-compose.yml",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "spikes/add-flows-adr-temporal-spikes/spike-a/run-kill-resume.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "spikes/add-flows-adr-temporal-spikes/spike-a/run-replay.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "spikes/add-flows-adr-temporal-spikes/spike-a/run-sandbox-check.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "spikes/add-flows-adr-temporal-spikes/spike-a/worker-entry.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "spikes/add-flows-adr-temporal-spikes/spike-a/workflows.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "spikes/add-flows-adr-temporal-spikes/spike-b/run-measurements.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "spikes/add-flows-adr-temporal-spikes/spike-b/worker-entry.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "spikes/add-mcp-workflows-as-tools/spike-flow-task.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "tests/env/docker-compose.yml",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "tests/env/flows-execution-credential-roundtrip.test.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "tests/env/flows-monitoring/execution-stream.test.mjs",
+      "area": "monitoring",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "tests/env/flows-monitoring/run.sh",
+      "area": "monitoring",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "tests/env/flows-triggers/run.sh",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "tests/env/flows-triggers/trigger-lifecycle.test.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "tests/env/workflow-worker/_harness.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "tests/env/workflow-worker/approval-cancel.test.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "tests/env/workflow-worker/node-id-naming.test.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "tests/env/workflow-worker/replay.test.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "tests/env/workflow-worker/run.sh",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "tests/env/workflow-worker/sequence-and-retry.test.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "tests/env/workflow-worker/subflow-load-referenced-definition.test.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "tests/env/workflow-worker/version-pinning.test.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "tests/env/workflow-worker/worker-kill-resume.test.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    },
+    {
+      "path": "tests/unit/large-task-run-activity.test.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Retain this Temporal harness, spike or health-check only for legacy qualification during drainage; retire it after Temporal runs drain and use facade/native contracts for native qualification.",
+      "note": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment."
+    }
+  ],
+  "reviewedNonCallers": [
+    {
+      "path": "tests/blackbox/event-trigger-integration.test.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    },
+    {
+      "path": "tests/blackbox/flows-api-isolation.test.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    },
+    {
+      "path": "tests/blackbox/flows-api.test.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    },
+    {
+      "path": "tests/blackbox/flows-audit-events.test.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    },
+    {
+      "path": "tests/blackbox/flows-create-validate-schema.test.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    },
+    {
+      "path": "tests/blackbox/flows-execution-control-missing-run.test.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    },
+    {
+      "path": "tests/blackbox/flows-execution-token-not-in-history.test.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    },
+    {
+      "path": "tests/blackbox/flows-execution-token-not-in-memo.test.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    },
+    {
+      "path": "tests/blackbox/flows-interpreter.test.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    },
+    {
+      "path": "tests/blackbox/flows-quota-evaluator.test.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    },
+    {
+      "path": "tests/blackbox/flows-quotas.test.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    },
+    {
+      "path": "tests/blackbox/flows-schedule-management.test.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    },
+    {
+      "path": "tests/blackbox/flows-task-types.test.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    },
+    {
+      "path": "tests/blackbox/flows-tenancy-isolation.test.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    },
+    {
+      "path": "tests/blackbox/flows-triggers.test.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    },
+    {
+      "path": "tests/blackbox/kind-advanced-profile.test.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    },
+    {
+      "path": "tests/fixtures/flows-temporal-boundary-loader.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    },
+    {
+      "path": "tests/unit/flow-executor-workflow-id.test.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    },
+    {
+      "path": "tests/unit/flow-write-role-gate.test.mjs",
+      "reason": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection."
+    }
+  ],
+  "drainItems": [
+    {
+      "id": "serverless.functions",
+      "path": "apps/workflow-worker/src/activities/functions-invoke.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone-serverless \u2014 Serverless maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Keep the serverless Temporal-activity tasks while Temporal serves existing runs. Native execution consumes ctr-worker-execution-api and ctr-job-checkpoint; retire legacy activities only after their Temporal runs drain.",
+      "note": "Function invocation Temporal activities are design-derived drain obligations, not a scan of falcone-serverless. The design does not enumerate individual upstream Temporal-activity issue IDs; confirm the deployed task list in MIG-01.",
+      "designReferences": [
+        "docs/design.md#operator-decisions-2026-10-30",
+        "docs/migration.md#cross-repository-work",
+        "docs/adr/0006-serverless-tasks-and-worker-envelope.md"
+      ]
+    },
+    {
+      "id": "serverless.jobs",
+      "path": "apps/workflow-worker/src/activities/large-task-run.mjs",
+      "area": "task envelope",
+      "owner": "gntik-ai/falcone-serverless \u2014 Serverless maintainers",
+      "resolutionKind": "drain",
+      "resolution": "Keep the serverless Temporal-activity tasks while Temporal serves existing runs. Native execution consumes ctr-worker-execution-api and ctr-job-checkpoint; retire legacy activities only after their Temporal runs drain.",
+      "note": "Job/checkpoint Temporal activities are design-derived drain obligations, not a scan of falcone-serverless. The design does not enumerate individual upstream Temporal-activity issue IDs; confirm the deployed task list in MIG-01.",
+      "designReferences": [
+        "docs/design.md#operator-decisions-2026-10-30",
+        "docs/migration.md#cross-repository-work",
+        "docs/adr/0006-serverless-tasks-and-worker-envelope.md"
+      ]
+    }
+  ]
+}

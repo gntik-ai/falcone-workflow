@@ -1,0 +1,716 @@
+{
+  "repository": "gntik-ai/falcone",
+  "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+  "scannedFiles": 2806,
+  "candidates": [
+    {
+      "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs",
+      "blob": "48388edaef8fcd549f39c37c2177a1bb7082bbfb",
+      "hits": {
+        "sdk": [
+          650
+        ],
+        "connection": [
+          651
+        ],
+        "api": [
+          807,
+          829,
+          863,
+          866,
+          919,
+          936,
+          1017,
+          1046,
+          1057,
+          1066,
+          1106,
+          1125,
+          1132,
+          1170
+        ]
+      }
+    },
+    {
+      "path": "apps/control-plane-executor/src/runtime/flow-monitoring-executor.mjs",
+      "blob": "316577d82a36fc7f689f9840270bf909adcd0062",
+      "hits": {
+        "api": [
+          221,
+          227,
+          228,
+          310,
+          318,
+          323
+        ]
+      }
+    },
+    {
+      "path": "apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs",
+      "blob": "906e534b2e65a8738890af1e589e4b6263deaaba",
+      "hits": {
+        "api": [
+          372,
+          377,
+          391,
+          412,
+          426,
+          438,
+          452,
+          467
+        ]
+      }
+    },
+    {
+      "path": "apps/control-plane-executor/src/runtime/main.mjs",
+      "blob": "536ded99860845b7bbd757c8cea74f4d7713b2ad",
+      "hits": {
+        "endpoint": [
+          265,
+          272,
+          275,
+          314,
+          353
+        ],
+        "sdk": [
+          313,
+          352
+        ],
+        "connection": [
+          314,
+          353
+        ]
+      }
+    },
+    {
+      "path": "apps/workflow-worker/src/activities/catalog.mjs",
+      "blob": "37673f6b9eea85ae76e4e562a1d688cc3d9a7717",
+      "hits": {
+        "sdk": [
+          8
+        ]
+      }
+    },
+    {
+      "path": "apps/workflow-worker/src/activities/cron-execution-token.mjs",
+      "blob": "3091bbd8c06d58df83fb48f13b04e1f5c1656080",
+      "hits": {
+        "sdk": [
+          1
+        ]
+      }
+    },
+    {
+      "path": "apps/workflow-worker/src/activities/errors.mjs",
+      "blob": "1098d4f9a5d96c32401190783878481aacbf6a53",
+      "hits": {
+        "sdk": [
+          12
+        ]
+      }
+    },
+    {
+      "path": "apps/workflow-worker/src/activities/execution-token-ref.mjs",
+      "blob": "4b61d3a6ec384d26f592910929d9b9b07fba4898",
+      "hits": {
+        "sdk": [
+          1
+        ]
+      }
+    },
+    {
+      "path": "apps/workflow-worker/src/activities/index.ts",
+      "blob": "a7169d41c8a5fa6b41c5c71bb397b58114a124f8",
+      "hits": {
+        "sdk": [
+          18
+        ]
+      }
+    },
+    {
+      "path": "apps/workflow-worker/src/activities/large-task-run.mjs",
+      "blob": "c08ba4527a42c2eaa107383678c4fd681b5e1a15",
+      "hits": {
+        "sdk": [
+          1
+        ]
+      }
+    },
+    {
+      "path": "apps/workflow-worker/src/activities/llm-batch.mjs",
+      "blob": "75c8c689f61a13e972385d99993f268ac227afc4",
+      "hits": {
+        "sdk": [
+          1
+        ]
+      }
+    },
+    {
+      "path": "apps/workflow-worker/src/shared/mapping.ts",
+      "blob": "7dc9eee491476e227b697b6018669bf66cd4b856",
+      "hits": {
+        "sdk": [
+          19
+        ]
+      }
+    },
+    {
+      "path": "apps/workflow-worker/src/worker.ts",
+      "blob": "64c2926215be0c1332f33fab6dae1866da001bb6",
+      "hits": {
+        "sdk": [
+          22,
+          23
+        ],
+        "endpoint": [
+          34
+        ],
+        "connection": [
+          75,
+          76
+        ],
+        "api": [
+          79,
+          80
+        ]
+      }
+    },
+    {
+      "path": "apps/workflow-worker/src/workflows/DslInterpreterWorkflow.ts",
+      "blob": "5e39e80fda0985f5e49ae2f435fd021861d0c244",
+      "hits": {
+        "sdk": [
+          43,
+          44
+        ]
+      }
+    },
+    {
+      "path": "spikes/add-flows-adr-temporal-spikes/docker-compose.yml",
+      "blob": "9560c56b97c8b633e62043501dd09fd770e6c8f3",
+      "hits": {
+        "endpoint": [
+          49,
+          51
+        ]
+      }
+    },
+    {
+      "path": "spikes/add-flows-adr-temporal-spikes/spike-a/run-kill-resume.mjs",
+      "blob": "d38b10d63608894e3135ce926f763e6742f1f082",
+      "hits": {
+        "sdk": [
+          14
+        ],
+        "endpoint": [
+          20,
+          30
+        ],
+        "connection": [
+          68
+        ],
+        "api": [
+          73,
+          97
+        ]
+      }
+    },
+    {
+      "path": "spikes/add-flows-adr-temporal-spikes/spike-a/run-replay.mjs",
+      "blob": "11face319b25cfc8cdf9d3ca2c3408a1a06d70ca",
+      "hits": {
+        "sdk": [
+          8,
+          9
+        ],
+        "connection": [
+          22
+        ],
+        "api": [
+          24,
+          26
+        ]
+      }
+    },
+    {
+      "path": "spikes/add-flows-adr-temporal-spikes/spike-a/run-sandbox-check.mjs",
+      "blob": "e8268d0563f52b10b03d33098f74b0883d8dc215",
+      "hits": {
+        "sdk": [
+          5,
+          6
+        ],
+        "endpoint": [
+          18
+        ],
+        "connection": [
+          50,
+          53
+        ],
+        "api": [
+          67
+        ]
+      }
+    },
+    {
+      "path": "spikes/add-flows-adr-temporal-spikes/spike-a/worker-entry.mjs",
+      "blob": "1fe3f3d2f1b2de4476ced65cbd660ea12bcc01b0",
+      "hits": {
+        "sdk": [
+          5
+        ],
+        "endpoint": [
+          11
+        ],
+        "connection": [
+          15
+        ]
+      }
+    },
+    {
+      "path": "spikes/add-flows-adr-temporal-spikes/spike-a/workflows.mjs",
+      "blob": "8d1bb0e0b55c729900c22d42e6c7ac00126d3650",
+      "hits": {
+        "sdk": [
+          5
+        ]
+      }
+    },
+    {
+      "path": "spikes/add-flows-adr-temporal-spikes/spike-b/run-measurements.mjs",
+      "blob": "355f906d5e82a1d73eb1fb7a726c291d84ffbc29",
+      "hits": {
+        "sdk": [
+          14
+        ],
+        "endpoint": [
+          21,
+          36
+        ],
+        "api": [
+          57,
+          143,
+          161
+        ],
+        "connection": [
+          193
+        ]
+      }
+    },
+    {
+      "path": "spikes/add-flows-adr-temporal-spikes/spike-b/worker-entry.mjs",
+      "blob": "d00ba317df0c5bf5e0c18499df3eb9b42b5a0885",
+      "hits": {
+        "sdk": [
+          6
+        ],
+        "endpoint": [
+          11
+        ],
+        "connection": [
+          17
+        ]
+      }
+    },
+    {
+      "path": "spikes/add-mcp-workflows-as-tools/spike-flow-task.mjs",
+      "blob": "111dd390cd9ca3d3a39c4700ab038aa28b876b80",
+      "hits": {
+        "sdk": [
+          4
+        ],
+        "endpoint": [
+          14
+        ],
+        "connection": [
+          16
+        ]
+      }
+    },
+    {
+      "path": "tests/blackbox/event-trigger-integration.test.mjs",
+      "blob": "df7f128ccbc52c6f2827032d6a93643be1270141",
+      "hits": {
+        "endpoint": [
+          117,
+          172,
+          188
+        ]
+      }
+    },
+    {
+      "path": "tests/blackbox/flows-api-isolation.test.mjs",
+      "blob": "be41c67e5ed175dc0292dba99eb6a2236cd75192",
+      "hits": {
+        "endpoint": [
+          61
+        ]
+      }
+    },
+    {
+      "path": "tests/blackbox/flows-api.test.mjs",
+      "blob": "5100a7c130f2d4a9d7f4afd6258e2f5d9fc8060d",
+      "hits": {
+        "endpoint": [
+          125
+        ]
+      }
+    },
+    {
+      "path": "tests/blackbox/flows-audit-events.test.mjs",
+      "blob": "50ab0be8d89d2584bcf954fc3234b484e238f4dc",
+      "hits": {
+        "endpoint": [
+          44,
+          104
+        ]
+      }
+    },
+    {
+      "path": "tests/blackbox/flows-create-validate-schema.test.mjs",
+      "blob": "7478edaae0a71abc5ddf05d1bd2a1282cfb4f96e",
+      "hits": {
+        "endpoint": [
+          60
+        ]
+      }
+    },
+    {
+      "path": "tests/blackbox/flows-execution-control-missing-run.test.mjs",
+      "blob": "ce1ddb073bdeea7aef49fe844ef8e836d788264b",
+      "hits": {
+        "endpoint": [
+          114
+        ]
+      }
+    },
+    {
+      "path": "tests/blackbox/flows-execution-token-not-in-history.test.mjs",
+      "blob": "795a58e187e1ecf5d244b628df34c824c32a38b1",
+      "hits": {
+        "api": [
+          61,
+          66,
+          68,
+          77,
+          83,
+          84,
+          104,
+          121,
+          125,
+          126,
+          143,
+          156,
+          157
+        ]
+      }
+    },
+    {
+      "path": "tests/blackbox/flows-execution-token-not-in-memo.test.mjs",
+      "blob": "4fadea6c73715fcc4548f74c0a4765e4648d1bed",
+      "hits": {
+        "endpoint": [
+          59
+        ]
+      }
+    },
+    {
+      "path": "tests/blackbox/flows-interpreter.test.mjs",
+      "blob": "3c5b7c3798f560f3357524251fd318ba4e72d24b",
+      "hits": {
+        "sdk": [
+          97,
+          192
+        ]
+      }
+    },
+    {
+      "path": "tests/blackbox/flows-quota-evaluator.test.mjs",
+      "blob": "52fd3275e5426dbdc79116b37248515edd5a275d",
+      "hits": {
+        "endpoint": [
+          63
+        ]
+      }
+    },
+    {
+      "path": "tests/blackbox/flows-quotas.test.mjs",
+      "blob": "492eafd366bac30444a972348a4daba405f91ac0",
+      "hits": {
+        "endpoint": [
+          62
+        ]
+      }
+    },
+    {
+      "path": "tests/blackbox/flows-schedule-management.test.mjs",
+      "blob": "efcb608aa697d3fa6097bd51e59c909c635f235c",
+      "hits": {
+        "endpoint": [
+          203
+        ],
+        "api": [
+          230,
+          540
+        ],
+        "sdk": [
+          498
+        ]
+      }
+    },
+    {
+      "path": "tests/blackbox/flows-task-types.test.mjs",
+      "blob": "614aa6d59e6c8418880a54a2773ed8aaf658e5d1",
+      "hits": {
+        "endpoint": [
+          44
+        ]
+      }
+    },
+    {
+      "path": "tests/blackbox/flows-tenancy-isolation.test.mjs",
+      "blob": "fb2dfb2669b800d606ac049fa5e7ed688299e9ca",
+      "hits": {
+        "endpoint": [
+          81
+        ]
+      }
+    },
+    {
+      "path": "tests/blackbox/flows-triggers.test.mjs",
+      "blob": "2c92ad762fabe5abd5f0c9ca3d84b8d973aeee58",
+      "hits": {
+        "endpoint": [
+          144,
+          317,
+          347,
+          365
+        ]
+      }
+    },
+    {
+      "path": "tests/blackbox/kind-advanced-profile.test.mjs",
+      "blob": "827ce3a149630dabfd8434d09c0fc4f7289f5747",
+      "hits": {
+        "endpoint": [
+          63,
+          67
+        ]
+      }
+    },
+    {
+      "path": "tests/env/docker-compose.yml",
+      "blob": "34448eeea4b530fe62784f8a729b3dd2e7301951",
+      "hits": {
+        "endpoint": [
+          253,
+          255
+        ]
+      }
+    },
+    {
+      "path": "tests/env/flows-execution-credential-roundtrip.test.mjs",
+      "blob": "a5c2133e3fd2de5ab29b8579174864b36c8a0591",
+      "hits": {
+        "sdk": [
+          149
+        ]
+      }
+    },
+    {
+      "path": "tests/env/flows-monitoring/execution-stream.test.mjs",
+      "blob": "de37b544649e7c3fc3eda5aa139e9287af0ee483",
+      "hits": {
+        "api": [
+          61,
+          94
+        ]
+      }
+    },
+    {
+      "path": "tests/env/flows-monitoring/run.sh",
+      "blob": "d06e60c21167375694e65859d470ea1fead078d4",
+      "hits": {
+        "endpoint": [
+          18,
+          28,
+          35
+        ]
+      }
+    },
+    {
+      "path": "tests/env/flows-triggers/run.sh",
+      "blob": "f4363133741b135bb14ac7b0dde8a8baa322ac39",
+      "hits": {
+        "endpoint": [
+          21,
+          31,
+          39
+        ]
+      }
+    },
+    {
+      "path": "tests/env/flows-triggers/trigger-lifecycle.test.mjs",
+      "blob": "964d5d0ac3baabab1c59ce45f857e509baebbbc2",
+      "hits": {
+        "api": [
+          74,
+          102,
+          110,
+          140,
+          233,
+          240
+        ]
+      }
+    },
+    {
+      "path": "tests/env/workflow-worker/_harness.mjs",
+      "blob": "32ebfd5ec18bf4029ac5c1782818bef293d078eb",
+      "hits": {
+        "endpoint": [
+          18,
+          81
+        ],
+        "sdk": [
+          26,
+          27
+        ],
+        "connection": [
+          43,
+          53,
+          100
+        ]
+      }
+    },
+    {
+      "path": "tests/env/workflow-worker/approval-cancel.test.mjs",
+      "blob": "a89a1f099596d953198c9e8990f05c59c10861ef",
+      "hits": {
+        "api": [
+          92,
+          135,
+          159,
+          187,
+          206,
+          221
+        ]
+      }
+    },
+    {
+      "path": "tests/env/workflow-worker/node-id-naming.test.mjs",
+      "blob": "81dfa0a3e92e8c895b028aef147eb68adefd5a24",
+      "hits": {
+        "api": [
+          28,
+          35
+        ]
+      }
+    },
+    {
+      "path": "tests/env/workflow-worker/replay.test.mjs",
+      "blob": "ceea53354c95d92c0ccec458784729cc0f72c7fd",
+      "hits": {
+        "api": [
+          36,
+          43,
+          67,
+          77
+        ]
+      }
+    },
+    {
+      "path": "tests/env/workflow-worker/run.sh",
+      "blob": "c8b4761a075c73c774ce9656c25dff49f20b2ff8",
+      "hits": {
+        "endpoint": [
+          17,
+          27,
+          34
+        ]
+      }
+    },
+    {
+      "path": "tests/env/workflow-worker/sequence-and-retry.test.mjs",
+      "blob": "d063d267afed2606651d1c75f194985ca2d57c06",
+      "hits": {
+        "api": [
+          24,
+          48,
+          65,
+          88,
+          94
+        ]
+      }
+    },
+    {
+      "path": "tests/env/workflow-worker/subflow-load-referenced-definition.test.mjs",
+      "blob": "5612bef40b21e7d7cf0f2d3dbfc8718e20cd14d7",
+      "hits": {
+        "api": [
+          233,
+          270,
+          305,
+          340
+        ]
+      }
+    },
+    {
+      "path": "tests/env/workflow-worker/version-pinning.test.mjs",
+      "blob": "eafa01e076317021b93d27b607b386ea540d07b6",
+      "hits": {
+        "api": [
+          52,
+          63,
+          80
+        ]
+      }
+    },
+    {
+      "path": "tests/env/workflow-worker/worker-kill-resume.test.mjs",
+      "blob": "5c05271d5e6655ace078e9e5112b30d087ba3159",
+      "hits": {
+        "api": [
+          39,
+          58
+        ]
+      }
+    },
+    {
+      "path": "tests/fixtures/flows-temporal-boundary-loader.mjs",
+      "blob": "3eeb492fd5a4b5a99856dda8128ebd387b2dd58d",
+      "hits": {
+        "sdk": [
+          10
+        ]
+      }
+    },
+    {
+      "path": "tests/unit/flow-executor-workflow-id.test.mjs",
+      "blob": "158bd639b8dad49561eaf75cb1666be76b31f9f5",
+      "hits": {
+        "endpoint": [
+          124
+        ]
+      }
+    },
+    {
+      "path": "tests/unit/flow-write-role-gate.test.mjs",
+      "blob": "7087028d8b6bbb63def0cc1e453a6a62cfe8babc",
+      "hits": {
+        "endpoint": [
+          107
+        ]
+      }
+    },
+    {
+      "path": "tests/unit/large-task-run-activity.test.mjs",
+      "blob": "63977607b210417a7bae45827c6c63ba68840b20",
+      "hits": {
+        "sdk": [
+          8,
+          9
+        ]
+      }
+    }
+  ]
+}
