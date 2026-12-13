@@ -38,6 +38,7 @@ function secret(value: string): Secret {
 }
 interface Common {
   readonly version: 1;
+  readonly profile: 'production' | 'test';
   readonly healthPort: number;
   readonly metricsPort: number;
   readonly drainTimeoutMs: number;
@@ -52,14 +53,16 @@ interface Database {
   readonly leaseTtlMs: number;
 }
 export type RuntimeConfig = Common & (
-  | (Database & { readonly role: 'engine'; readonly dbBudgetTotal: number; readonly dbRecoveryHeadroom: number; readonly dbMigrationHeadroom: number; readonly recoveryScanIntervalMs: number; readonly dispatchHold: boolean })
+  | (Database & { readonly role: 'engine';
+      /** Provisional; timer due evaluation only. Never lease, heartbeat or fencing time. */
+      readonly testTimerClockOffsetMs?: number; readonly dbBudgetTotal: number; readonly dbRecoveryHeadroom: number; readonly dbMigrationHeadroom: number; readonly recoveryScanIntervalMs: number; readonly dispatchHold: boolean })
   | (Database & { readonly role: 'worker'; readonly s3Endpoint: string; readonly credentialServiceUrl: string; readonly serverlessUrl: string })
   | { readonly role: 'evaluator'; readonly evaluatorTimeoutMs: number; readonly evaluatorMaxMemoryMb: number }
 );
-const common = ['FW_CONFIG_VERSION', 'FW_ROLE', 'FW_HEALTH_PORT', 'FW_METRICS_PORT', 'FW_DRAIN_TIMEOUT_MS', 'FW_WRITABLE_PATHS'];
+const common = ['FW_PROFILE', 'FW_CONFIG_VERSION', 'FW_ROLE', 'FW_HEALTH_PORT', 'FW_METRICS_PORT', 'FW_DRAIN_TIMEOUT_MS', 'FW_WRITABLE_PATHS'];
 const database = ['FW_DB_RUNTIME_URL', 'FW_DB_RUNTIME_USER', 'FW_DB_RUNTIME_PASSWORD', 'FW_DB_RUNTIME_PASSWORD_FILE', 'FW_DB_POOL_MAX', 'FW_KAFKA_BROKERS', 'FW_LEASE_TTL_MS'];
 const roleKeys = {
-  engine: [...database, 'FW_DB_BUDGET_TOTAL', 'FW_DB_RECOVERY_HEADROOM', 'FW_DB_MIGRATION_HEADROOM', 'FW_RECOVERY_SCAN_INTERVAL_MS', 'FW_DISPATCH_HOLD'],
+  engine: [...database, 'FW_TEST_TIMER_CLOCK_OFFSET_MS', 'FW_DB_BUDGET_TOTAL', 'FW_DB_RECOVERY_HEADROOM', 'FW_DB_MIGRATION_HEADROOM', 'FW_RECOVERY_SCAN_INTERVAL_MS', 'FW_DISPATCH_HOLD'],
   worker: [...database, 'FW_S3_ENDPOINT', 'FW_CREDENTIAL_SERVICE_URL', 'FW_SERVERLESS_URL'],
   evaluator: ['FW_EVALUATOR_TIMEOUT_MS', 'FW_EVALUATOR_MAX_MEMORY_MB'],
 };
@@ -72,7 +75,7 @@ export interface FileReader {
 /** Errors intentionally contain only a stable code and key, never input values or I/O errors. */
 export function loadRuntimeConfig(env: Readonly<Record<string, string | undefined>> = process.env, files: FileReader = {
   realpath: realpathSync, read: path => readFileSync(path, 'utf8'),
-}): RuntimeConfig {
+}, log: (line: string) => void = console.log): RuntimeConfig {
   for (const key of forbidden) if (env[key] !== undefined) fail('MIGRATION_CREDENTIAL_FORBIDDEN', key);
   const required = (key: string): string => env[key]?.trim() ? env[key]! : fail('MISSING_KEY', key);
   const role = required('FW_ROLE');
@@ -98,9 +101,13 @@ export function loadRuntimeConfig(env: Readonly<Record<string, string | undefine
     } catch { fail('INVALID_VALUE', key); }
     return value;
   }
+  const profile = env.FW_PROFILE === 'test' ? 'test' : 'production';
+  const offsetConfigured = env.FW_TEST_TIMER_CLOCK_OFFSET_MS !== undefined;
+  if (offsetConfigured && profile !== 'test') fail('INVALID_VALUE', 'FW_TEST_TIMER_CLOCK_OFFSET_MS');
+  const testTimerClockOffsetMs = offsetConfigured ? number('FW_TEST_TIMER_CLOCK_OFFSET_MS', 0) : undefined;
   const writablePaths = env.FW_WRITABLE_PATHS === undefined || env.FW_WRITABLE_PATHS === '' ? [] : env.FW_WRITABLE_PATHS.split(',').map(path => path.trim());
   if (writablePaths.some(path => !isAbsolute(path)) || new Set(writablePaths.map(normalize)).size !== writablePaths.length) fail('INVALID_VALUE', 'FW_WRITABLE_PATHS');
-  const base: Common = { version: 1, healthPort: number('FW_HEALTH_PORT', 1, 65535), metricsPort: number('FW_METRICS_PORT', 1, 65535), drainTimeoutMs: number('FW_DRAIN_TIMEOUT_MS'), writablePaths: Object.freeze(writablePaths) };
+  const base: Common = { version: 1, profile, healthPort: number('FW_HEALTH_PORT', 1, 65535), metricsPort: number('FW_METRICS_PORT', 1, 65535), drainTimeoutMs: number('FW_DRAIN_TIMEOUT_MS'), writablePaths: Object.freeze(writablePaths) };
   let config: RuntimeConfig;
   if (typedRole === 'evaluator') {
     config = { ...base, role: typedRole, evaluatorTimeoutMs: number('FW_EVALUATOR_TIMEOUT_MS'), evaluatorMaxMemoryMb: number('FW_EVALUATOR_MAX_MEMORY_MB') };
@@ -124,13 +131,14 @@ export function loadRuntimeConfig(env: Readonly<Record<string, string | undefine
     if (typedRole === 'engine') {
       const hold = env.FW_DISPATCH_HOLD ?? 'false';
       if (hold !== 'true' && hold !== 'false') fail('INVALID_VALUE', 'FW_DISPATCH_HOLD');
-      config = { ...base, ...db, role: typedRole, dbBudgetTotal: number('FW_DB_BUDGET_TOTAL'), dbRecoveryHeadroom: number('FW_DB_RECOVERY_HEADROOM', 0), dbMigrationHeadroom: number('FW_DB_MIGRATION_HEADROOM', 0), recoveryScanIntervalMs: number('FW_RECOVERY_SCAN_INTERVAL_MS'), dispatchHold: hold === 'true' };
+      config = { ...base, ...db, role: typedRole, ...(testTimerClockOffsetMs === undefined ? {} : { testTimerClockOffsetMs }), dbBudgetTotal: number('FW_DB_BUDGET_TOTAL'), dbRecoveryHeadroom: number('FW_DB_RECOVERY_HEADROOM', 0), dbMigrationHeadroom: number('FW_DB_MIGRATION_HEADROOM', 0), recoveryScanIntervalMs: number('FW_RECOVERY_SCAN_INTERVAL_MS'), dispatchHold: hold === 'true' };
       if (config.dbPoolMax + config.dbRecoveryHeadroom + config.dbMigrationHeadroom > config.dbBudgetTotal) fail('DB_BUDGET_EXCEEDED', 'FW_DB_BUDGET_TOTAL');
     } else config = { ...base, ...db, role: typedRole, s3Endpoint: url('FW_S3_ENDPOINT', ['http:', 'https:']), credentialServiceUrl: url('FW_CREDENTIAL_SERVICE_URL', ['http:', 'https:']), serverlessUrl: url('FW_SERVERLESS_URL', ['http:', 'https:']) };
   }
   // Dumps omit connection strings too: query parameters may contain credentials.
   const dump = () => Object.fromEntries(Object.entries(config).map(([key, value]) => [key, /url|endpoint|password|user|brokers/i.test(key) ? '[REDACTED]' : value]));
   Object.defineProperties(config, { toJSON: { value: dump }, [inspect.custom]: { value: dump } });
+  if (profile === 'test' && testTimerClockOffsetMs !== undefined) log(JSON.stringify({ event: 'test_timer_clock_offset_configured', testTimerClockOffsetMs }));
   return Object.freeze(config);
 }
 export function dumpRuntimeConfig(config: RuntimeConfig): string { return JSON.stringify(config); }
