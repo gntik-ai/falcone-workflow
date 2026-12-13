@@ -1,0 +1,25 @@
+{
+  "id": "runs.child-on-parent-cancel",
+  "area": "route",
+  "classification": "preserved",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "apps/workflow-worker/src/workflows/DslInterpreterWorkflow.ts"
+  },
+  "fixture": {
+    "operation": "child-on-parent-cancel",
+    "childOutcome": "Parent cancellation propagates to the child through CancellationScope.cancellable around awaited executeChild.",
+    "description": "Child ID is parent workflow ID plus hyphen plus node ID. Child resolves and pins its own referenced definition. This records source intent and wiring only; no deployed observation or new close policy is claimed.",
+    "citations": [
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/workflow-worker/src/workflows/DslInterpreterWorkflow.ts",
+        "lines": [
+          375,
+          400
+        ]
+      }
+    ]
+  }
+}
