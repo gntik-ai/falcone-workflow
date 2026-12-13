@@ -1,0 +1,133 @@
+{
+  "id": "con-02.idempotency.v1",
+  "area": "route",
+  "classification": "intentionally versioned",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs"
+  },
+  "fixture": {
+    "normative": true,
+    "matrixVersion": "1",
+    "implementingStory": "CON-02",
+    "implementingRepository": "gntik-ai/falcone",
+    "requirement": "FR-CON-03",
+    "extends": [
+      "runs.start",
+      "runs.duplicate-start"
+    ],
+    "method": "POST",
+    "route": "/v1/flows/workspaces/{workspaceId}/flows/{flowId}/executions",
+    "requestSchema": "{\"type\":\"object\",\"required\":[\"path\",\"headers\",\"parameters\"],\"properties\":{\"path\":{\"type\":\"object\",\"required\":[\"workspaceId\",\"flowId\"],\"properties\":{\"workspaceId\":{\"type\":\"string\",\"minLength\":1},\"flowId\":{\"type\":\"string\",\"minLength\":1}},\"additionalProperties\":false},\"headers\":{\"type\":\"object\",\"required\":[\"Idempotency-Key\"],\"properties\":{\"Idempotency-Key\":{\"type\":\"string\",\"minLength\":1}},\"additionalProperties\":false},\"parameters\":{\"type\":\"object\",\"required\":[\"input\"],\"properties\":{\"input\":{\"type\":\"object\"}},\"additionalProperties\":false}},\"additionalProperties\":false}",
+    "responseSchemas": "{\"201\":{\"type\":\"object\",\"required\":[\"executionId\",\"workflowId\",\"accepted\",\"status\",\"terminalOutcome\",\"runId\",\"version\"],\"properties\":{\"executionId\":{\"type\":\"string\",\"pattern\":\"^[^:]+:[^:]+:[^:]+:(?:[^:]+)$\"},\"workflowId\":{\"type\":\"string\",\"pattern\":\"^[^:]+:[^:]+:[^:]+:(?:[^:]+)$\"},\"accepted\":{\"const\":true},\"status\":{\"type\":\"string\",\"minLength\":1},\"terminalOutcome\":{\"type\":\"null\"},\"runId\":{\"type\":\"string\",\"minLength\":1},\"version\":{\"type\":\"integer\",\"minimum\":1}},\"additionalProperties\":false},\"409\":{\"type\":\"object\",\"required\":[\"code\",\"message\"],\"properties\":{\"code\":{\"const\":\"IDEMPOTENCY_KEY_CONFLICT\"},\"message\":{\"type\":\"string\",\"minLength\":1}},\"additionalProperties\":false}}",
+    "statusCodes": [
+      201,
+      409
+    ],
+    "errorEnvelope": "{\"type\":\"object\",\"required\":[\"code\",\"message\"],\"properties\":{\"code\":{\"type\":\"string\",\"minLength\":1},\"message\":{\"type\":\"string\",\"minLength\":1}},\"additionalProperties\":false}",
+    "examples": [
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {
+            "Idempotency-Key": "key-example"
+          },
+          "parameters": {
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 201,
+          "parameters": {
+            "executionId": "tenant-example:workspace-example:flow-example:run-example",
+            "workflowId": "tenant-example:workspace-example:flow-example:run-example",
+            "accepted": true,
+            "status": "Running",
+            "terminalOutcome": null,
+            "runId": "<redacted:run>",
+            "version": 1
+          }
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {
+            "Idempotency-Key": "key-example"
+          },
+          "parameters": {
+            "input": {
+              "changed": true
+            }
+          }
+        },
+        "response": {
+          "status": 409,
+          "parameters": {
+            "code": "IDEMPOTENCY_KEY_CONFLICT",
+            "message": "Key already reserved for different input."
+          }
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {
+            "Idempotency-Key": "key-example"
+          },
+          "parameters": {
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 201,
+          "parameters": {
+            "executionId": "tenant-example:workspace-example:flow-example:run-example",
+            "workflowId": "tenant-example:workspace-example:flow-example:run-example",
+            "accepted": true,
+            "status": "Running",
+            "terminalOutcome": null,
+            "runId": "<redacted:run>",
+            "version": 1
+          }
+        },
+        "preconditions": {
+          "sameKeyAndInputAlreadyAccepted": true,
+          "withinRetentionWindow": true
+        }
+      }
+    ],
+    "semantics": {
+      "scope": [
+        "tenant",
+        "workspace",
+        "flow"
+      ],
+      "retention": "At least max(24 hours, run retention), measured from reservation; never expire while the retained run requires replay.",
+      "sameKeySameInput": "Atomically return the original status and run; no second start, including concurrent requests.",
+      "differentInput": "409 IDEMPOTENCY_KEY_CONFLICT; no executor invocation.",
+      "afterExpiry": "After both retention bounds expire, the key may start a new run.",
+      "fingerprint": "Method, normalized route/query and raw request bytes as inventoried; scope changes from principal to workspace and flow."
+    },
+    "identifierFormat": {
+      "pattern": "^[^:]+:[^:]+:[^:]+:(?:[^:]+)$",
+      "description": "executionId equals workflowId; tenant:workspace:flow:run suffix; existing runs also accept flow-workflow-ISO timestamp; parser is structural, not UUID validation"
+    },
+    "scoping": "Verified identity supplies tenant and workspace. Existing-run ownership also matches flow; read mismatch is 404, mutation mismatch is 403. List injects tenant/workspace and flow filters, strips client tenant/workspace clauses, and checks tenant prefix.",
+    "inventorySource": "runs.start",
+    "deviations": {
+      "successStatusCodes": [],
+      "omittedRequiredFields": []
+    }
+  }
+}

@@ -1,0 +1,622 @@
+{
+  "id": "con-02.business-id.v1",
+  "area": "route",
+  "classification": "intentionally versioned",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs"
+  },
+  "fixture": {
+    "normative": true,
+    "matrixVersion": "1",
+    "implementingStory": "CON-02",
+    "implementingRepository": "gntik-ai/falcone",
+    "requirement": "FR-CON-03",
+    "extends": [
+      "runs.start",
+      "runs.duplicate-start"
+    ],
+    "method": "POST",
+    "route": "/v1/flows/workspaces/{workspaceId}/flows/{flowId}/executions",
+    "requestSchema": "{\"type\":\"object\",\"required\":[\"path\",\"headers\",\"parameters\"],\"properties\":{\"path\":{\"type\":\"object\",\"required\":[\"workspaceId\",\"flowId\"],\"properties\":{\"workspaceId\":{\"type\":\"string\",\"minLength\":1},\"flowId\":{\"type\":\"string\",\"minLength\":1}},\"additionalProperties\":false},\"headers\":{\"type\":\"object\",\"required\":[],\"properties\":{},\"additionalProperties\":false},\"parameters\":{\"type\":\"object\",\"required\":[\"businessId\",\"conflictPolicy\",\"reuseAfterClose\",\"input\"],\"properties\":{\"businessId\":{\"type\":\"string\",\"minLength\":1},\"conflictPolicy\":{\"enum\":[\"fail\",\"use-existing\",\"terminate-existing\"]},\"reuseAfterClose\":{\"enum\":[\"allow\",\"allow-if-failed\",\"reject\"]},\"input\":{\"type\":\"object\"}},\"additionalProperties\":false}},\"additionalProperties\":false}",
+    "responseSchemas": "{\"201\":{\"type\":\"object\",\"required\":[\"executionId\",\"workflowId\",\"accepted\",\"status\",\"terminalOutcome\",\"runId\",\"version\"],\"properties\":{\"executionId\":{\"type\":\"string\",\"pattern\":\"^[^:]+:[^:]+:[^:]+:(?:[^:]+)$\"},\"workflowId\":{\"type\":\"string\",\"pattern\":\"^[^:]+:[^:]+:[^:]+:(?:[^:]+)$\"},\"accepted\":{\"const\":true},\"status\":{\"type\":\"string\",\"minLength\":1},\"terminalOutcome\":{\"type\":\"null\"},\"runId\":{\"type\":\"string\",\"minLength\":1},\"version\":{\"type\":\"integer\",\"minimum\":1}},\"additionalProperties\":false},\"200\":{\"type\":\"object\",\"required\":[\"executionId\",\"workflowId\",\"accepted\",\"status\",\"terminalOutcome\",\"runId\",\"version\"],\"properties\":{\"executionId\":{\"type\":\"string\",\"pattern\":\"^[^:]+:[^:]+:[^:]+:(?:[^:]+)$\"},\"workflowId\":{\"type\":\"string\",\"pattern\":\"^[^:]+:[^:]+:[^:]+:(?:[^:]+)$\"},\"accepted\":{\"const\":true},\"status\":{\"type\":\"string\",\"minLength\":1},\"terminalOutcome\":{\"type\":\"null\"},\"runId\":{\"type\":\"string\",\"minLength\":1},\"version\":{\"type\":\"integer\",\"minimum\":1}},\"additionalProperties\":false},\"409\":{\"type\":\"object\",\"required\":[\"code\",\"message\"],\"properties\":{\"code\":{\"const\":\"BUSINESS_ID_CONFLICT\"},\"message\":{\"type\":\"string\",\"minLength\":1}},\"additionalProperties\":false},\"403\":{\"type\":\"object\",\"required\":[\"code\",\"message\"],\"properties\":{\"code\":{\"const\":\"ADMINISTRATOR_REQUIRED\"},\"message\":{\"type\":\"string\",\"minLength\":1}},\"additionalProperties\":false}}",
+    "statusCodes": [
+      201,
+      200,
+      409,
+      403
+    ],
+    "errorEnvelope": "{\"type\":\"object\",\"required\":[\"code\",\"message\"],\"properties\":{\"code\":{\"type\":\"string\",\"minLength\":1},\"message\":{\"type\":\"string\",\"minLength\":1}},\"additionalProperties\":false}",
+    "examples": [
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "fail",
+            "reuseAfterClose": "reject",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 201,
+          "parameters": {
+            "executionId": "tenant-example:workspace-example:flow-example:run-example",
+            "workflowId": "tenant-example:workspace-example:flow-example:run-example",
+            "accepted": true,
+            "status": "Running",
+            "terminalOutcome": null,
+            "runId": "<redacted:run>",
+            "version": 1
+          }
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "use-existing",
+            "reuseAfterClose": "reject",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 200,
+          "parameters": {
+            "executionId": "tenant-example:workspace-example:flow-example:run-example",
+            "workflowId": "tenant-example:workspace-example:flow-example:run-example",
+            "accepted": true,
+            "status": "Running",
+            "terminalOutcome": null,
+            "runId": "<redacted:run>",
+            "version": 1
+          }
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "fail",
+            "reuseAfterClose": "reject",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 409,
+          "parameters": {
+            "code": "BUSINESS_ID_CONFLICT",
+            "message": "Business ID is already in use."
+          }
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "terminate-existing",
+            "reuseAfterClose": "reject",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 403,
+          "parameters": {
+            "code": "ADMINISTRATOR_REQUIRED",
+            "message": "Administrator role required."
+          }
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "fail",
+            "reuseAfterClose": "allow",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 409,
+          "parameters": {
+            "code": "BUSINESS_ID_CONFLICT",
+            "message": "Business ID is already in use."
+          }
+        },
+        "preconditions": {
+          "existingBusinessId": "business-example",
+          "existingStatus": "Running",
+          "role": "member"
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "fail",
+            "reuseAfterClose": "allow-if-failed",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 409,
+          "parameters": {
+            "code": "BUSINESS_ID_CONFLICT",
+            "message": "Business ID is already in use."
+          }
+        },
+        "preconditions": {
+          "existingBusinessId": "business-example",
+          "existingStatus": "Running",
+          "role": "member"
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "fail",
+            "reuseAfterClose": "reject",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 409,
+          "parameters": {
+            "code": "BUSINESS_ID_CONFLICT",
+            "message": "Business ID is already in use."
+          }
+        },
+        "preconditions": {
+          "existingBusinessId": "business-example",
+          "existingStatus": "Running",
+          "role": "member"
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "fail",
+            "reuseAfterClose": "allow",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 201,
+          "parameters": {
+            "executionId": "tenant-example:workspace-example:flow-example:run-example",
+            "workflowId": "tenant-example:workspace-example:flow-example:run-example",
+            "accepted": true,
+            "status": "Running",
+            "terminalOutcome": null,
+            "runId": "<redacted:run>",
+            "version": 1
+          }
+        },
+        "preconditions": {
+          "existingBusinessId": "business-example",
+          "existingStatus": "Completed",
+          "role": "member"
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "fail",
+            "reuseAfterClose": "allow-if-failed",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 409,
+          "parameters": {
+            "code": "BUSINESS_ID_CONFLICT",
+            "message": "Business ID is already in use."
+          }
+        },
+        "preconditions": {
+          "existingBusinessId": "business-example",
+          "existingStatus": "Completed",
+          "role": "member"
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "fail",
+            "reuseAfterClose": "reject",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 409,
+          "parameters": {
+            "code": "BUSINESS_ID_CONFLICT",
+            "message": "Business ID is already in use."
+          }
+        },
+        "preconditions": {
+          "existingBusinessId": "business-example",
+          "existingStatus": "Completed",
+          "role": "member"
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "fail",
+            "reuseAfterClose": "allow",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 201,
+          "parameters": {
+            "executionId": "tenant-example:workspace-example:flow-example:run-example",
+            "workflowId": "tenant-example:workspace-example:flow-example:run-example",
+            "accepted": true,
+            "status": "Running",
+            "terminalOutcome": null,
+            "runId": "<redacted:run>",
+            "version": 1
+          }
+        },
+        "preconditions": {
+          "existingBusinessId": "business-example",
+          "existingStatus": "Failed",
+          "role": "member"
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "fail",
+            "reuseAfterClose": "allow-if-failed",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 201,
+          "parameters": {
+            "executionId": "tenant-example:workspace-example:flow-example:run-example",
+            "workflowId": "tenant-example:workspace-example:flow-example:run-example",
+            "accepted": true,
+            "status": "Running",
+            "terminalOutcome": null,
+            "runId": "<redacted:run>",
+            "version": 1
+          }
+        },
+        "preconditions": {
+          "existingBusinessId": "business-example",
+          "existingStatus": "Failed",
+          "role": "member"
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "fail",
+            "reuseAfterClose": "reject",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 409,
+          "parameters": {
+            "code": "BUSINESS_ID_CONFLICT",
+            "message": "Business ID is already in use."
+          }
+        },
+        "preconditions": {
+          "existingBusinessId": "business-example",
+          "existingStatus": "Failed",
+          "role": "member"
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "fail",
+            "reuseAfterClose": "allow",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 201,
+          "parameters": {
+            "executionId": "tenant-example:workspace-example:flow-example:run-example",
+            "workflowId": "tenant-example:workspace-example:flow-example:run-example",
+            "accepted": true,
+            "status": "Running",
+            "terminalOutcome": null,
+            "runId": "<redacted:run>",
+            "version": 1
+          }
+        },
+        "preconditions": {
+          "existingBusinessId": "business-example",
+          "existingStatus": "Cancelled",
+          "role": "member"
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "fail",
+            "reuseAfterClose": "allow-if-failed",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 409,
+          "parameters": {
+            "code": "BUSINESS_ID_CONFLICT",
+            "message": "Business ID is already in use."
+          }
+        },
+        "preconditions": {
+          "existingBusinessId": "business-example",
+          "existingStatus": "Cancelled",
+          "role": "member"
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "fail",
+            "reuseAfterClose": "reject",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 409,
+          "parameters": {
+            "code": "BUSINESS_ID_CONFLICT",
+            "message": "Business ID is already in use."
+          }
+        },
+        "preconditions": {
+          "existingBusinessId": "business-example",
+          "existingStatus": "Cancelled",
+          "role": "member"
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "fail",
+            "reuseAfterClose": "allow",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 201,
+          "parameters": {
+            "executionId": "tenant-example:workspace-example:flow-example:run-example",
+            "workflowId": "tenant-example:workspace-example:flow-example:run-example",
+            "accepted": true,
+            "status": "Running",
+            "terminalOutcome": null,
+            "runId": "<redacted:run>",
+            "version": 1
+          }
+        },
+        "preconditions": {
+          "existingBusinessId": "business-example",
+          "existingStatus": "Terminated",
+          "role": "member"
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "fail",
+            "reuseAfterClose": "allow-if-failed",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 409,
+          "parameters": {
+            "code": "BUSINESS_ID_CONFLICT",
+            "message": "Business ID is already in use."
+          }
+        },
+        "preconditions": {
+          "existingBusinessId": "business-example",
+          "existingStatus": "Terminated",
+          "role": "member"
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "fail",
+            "reuseAfterClose": "reject",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 409,
+          "parameters": {
+            "code": "BUSINESS_ID_CONFLICT",
+            "message": "Business ID is already in use."
+          }
+        },
+        "preconditions": {
+          "existingBusinessId": "business-example",
+          "existingStatus": "Terminated",
+          "role": "member"
+        }
+      },
+      {
+        "request": {
+          "path": {
+            "workspaceId": "<redacted:workspace>",
+            "flowId": "flow-example"
+          },
+          "headers": {},
+          "parameters": {
+            "businessId": "business-example",
+            "conflictPolicy": "terminate-existing",
+            "reuseAfterClose": "reject",
+            "input": {}
+          }
+        },
+        "response": {
+          "status": 201,
+          "parameters": {
+            "executionId": "tenant-example:workspace-example:flow-example:run-example",
+            "workflowId": "tenant-example:workspace-example:flow-example:run-example",
+            "accepted": true,
+            "status": "Running",
+            "terminalOutcome": null,
+            "runId": "<redacted:run>",
+            "version": 1
+          }
+        },
+        "preconditions": {
+          "existingBusinessId": "business-example",
+          "existingStatus": "Running",
+          "role": "administrator"
+        }
+      }
+    ],
+    "semantics": {
+      "scope": [
+        "tenant",
+        "workspace",
+        "flow"
+      ],
+      "activeConflict": {
+        "fail": "409; no mutation",
+        "use-existing": "200; return existing run without starting another",
+        "terminate-existing": "Administrator only, audited termination before replacement; non-administrator receives 403 without mutation."
+      },
+      "closedReuse": {
+        "allow": "Start new run after any terminal outcome",
+        "allow-if-failed": "Start new run only after Failed; otherwise 409",
+        "reject": "409 after every terminal outcome"
+      },
+      "defaults": "When businessId is supplied both policies are required. No businessId preserves unkeyed fresh starts."
+    },
+    "identifierFormat": {
+      "pattern": "^[^:]+:[^:]+:[^:]+:(?:[^:]+)$",
+      "description": "executionId equals workflowId; tenant:workspace:flow:run suffix; existing runs also accept flow-workflow-ISO timestamp; parser is structural, not UUID validation"
+    },
+    "scoping": "Verified identity supplies tenant and workspace. Existing-run ownership also matches flow; read mismatch is 404, mutation mismatch is 403. List injects tenant/workspace and flow filters, strips client tenant/workspace clauses, and checks tenant prefix.",
+    "inventorySource": "runs.start",
+    "deviations": {
+      "successStatusCodes": [],
+      "omittedRequiredFields": []
+    }
+  }
+}
