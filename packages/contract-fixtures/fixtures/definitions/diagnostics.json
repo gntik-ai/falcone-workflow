@@ -1,0 +1,73 @@
+{
+  "id": "definitions.diagnostics",
+  "area": "error",
+  "classification": "preserved",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "packages/internal-contracts/src/flow-definition-mapping.json"
+  },
+  "fixture": {
+    "diagnostics": [
+      {
+        "code": "FLW-E001",
+        "rule": "Node IDs MUST be unique within the flow document",
+        "kind": "graph",
+        "seam": null
+      },
+      {
+        "code": "FLW-E002",
+        "rule": "The node graph MUST be acyclic (no cycle reachable via next, branches, steps, or arm edges)",
+        "kind": "graph",
+        "seam": null
+      },
+      {
+        "code": "FLW-E003",
+        "rule": "Every node ID referenced in an edge MUST exist in the nodes array",
+        "kind": "graph",
+        "seam": null
+      },
+      {
+        "code": "FLW-E004",
+        "rule": "Every sub-flow node's flowId + flowVersion reference MUST be resolvable at validation time when a resolver is provided",
+        "kind": "reference",
+        "seam": "resolveSubFlow"
+      },
+      {
+        "code": "FLW-E005",
+        "rule": "Expression strings MUST be parseable by the configured expression engine",
+        "kind": "expression",
+        "seam": "expressionEngine"
+      },
+      {
+        "code": "FLW-E006",
+        "rule": "Every taskType value MUST exist in the task-type catalog provided to the validator",
+        "kind": "catalog",
+        "seam": "taskTypeCatalog"
+      },
+      {
+        "code": "FLW-E007",
+        "rule": "A cron trigger schedule field MUST be a valid POSIX cron expression (5 or 6 fields)",
+        "kind": "trigger",
+        "seam": null
+      },
+      {
+        "code": "FLW-E008",
+        "rule": "A wait node's duration field MUST be a valid ISO 8601 duration string",
+        "kind": "node",
+        "seam": null
+      },
+      {
+        "code": "FLW-E009",
+        "rule": "A branch node MUST have at least two condition arms or one condition arm plus a default arm",
+        "kind": "node",
+        "seam": null
+      }
+    ],
+    "provenance": {
+      "kind": "source-derived",
+      "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+      "path": "packages/internal-contracts/src/flow-definition-mapping.json"
+    }
+  }
+}

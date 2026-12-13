@@ -1,0 +1,41 @@
+{
+  "id": "catalog.echo-fallback",
+  "area": "task envelope",
+  "classification": "migration blocker",
+  "owner": "gntik-ai/falcone-workflow",
+  "resolution": "Native production workers must reject unknown task types; retain legacy echo only for existing legacy/harness paths.",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "apps/workflow-worker/src/activities/catalog.mjs"
+  },
+  "fixture": {
+    "conditions": [
+      "Unknown taskType",
+      "llm.batch with batchPhase undefined"
+    ],
+    "guards": [
+      "tenant.tenantId required",
+      "input payload cap enforced before dispatch"
+    ],
+    "request": {
+      "nodeId": "fixture-node",
+      "taskType": "fixture.unknown",
+      "params": {}
+    },
+    "response": {
+      "nodeId": "fixture-node",
+      "taskType": "fixture.unknown",
+      "output": {
+        "executed": true,
+        "taskType": "fixture.unknown",
+        "params": {}
+      }
+    },
+    "provenance": {
+      "kind": "source-derived",
+      "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+      "path": "apps/workflow-worker/src/activities/catalog.mjs"
+    }
+  }
+}

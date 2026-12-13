@@ -1,0 +1,79 @@
+{
+  "id": "catalog.registry",
+  "area": "task envelope",
+  "classification": "preserved",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "apps/workflow-worker/src/activities/catalog.mjs"
+  },
+  "fixture": {
+    "registry": [
+      {
+        "taskType": "largeTask.run",
+        "activity": "largeTaskRun",
+        "inputSchema": "largeTaskRunInputSchema",
+        "outputSchema": "largeTaskRunOutputSchema"
+      },
+      {
+        "taskType": "db.query",
+        "activity": "dbQuery",
+        "inputSchema": "dbQueryInputSchema",
+        "outputSchema": "dbQueryOutputSchema"
+      },
+      {
+        "taskType": "storage.put",
+        "activity": "storagePut",
+        "inputSchema": "storagePutInputSchema",
+        "outputSchema": "storagePutOutputSchema"
+      },
+      {
+        "taskType": "storage.get",
+        "activity": "storageGet",
+        "inputSchema": "storageGetInputSchema",
+        "outputSchema": "storageGetOutputSchema"
+      },
+      {
+        "taskType": "functions.invoke",
+        "activity": "functionsInvoke",
+        "inputSchema": "functionsInvokeInputSchema",
+        "outputSchema": "functionsInvokeOutputSchema"
+      },
+      {
+        "taskType": "events.publish",
+        "activity": "eventsPublish",
+        "inputSchema": "eventsPublishInputSchema",
+        "outputSchema": "eventsPublishOutputSchema"
+      },
+      {
+        "taskType": "http.request",
+        "activity": "httpRequest",
+        "inputSchema": "httpRequestInputSchema",
+        "outputSchema": "httpRequestOutputSchema"
+      },
+      {
+        "taskType": "email.send",
+        "activity": "emailSend",
+        "inputSchema": "emailSendInputSchema",
+        "outputSchema": "emailSendOutputSchema"
+      },
+      {
+        "taskType": "llm.complete",
+        "activity": "llmComplete",
+        "inputSchema": "llmCompleteInputSchema",
+        "outputSchema": "llmCompleteOutputSchema"
+      },
+      {
+        "taskType": "llm.batch",
+        "activity": "llmBatch",
+        "inputSchema": "llmBatchInputSchema",
+        "outputSchema": "llmBatchOutputSchema"
+      }
+    ],
+    "provenance": {
+      "kind": "source-derived",
+      "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+      "path": "apps/workflow-worker/src/activities/catalog.mjs"
+    }
+  }
+}
