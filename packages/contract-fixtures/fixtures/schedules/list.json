@@ -1,0 +1,138 @@
+{
+  "id": "schedules.list",
+  "area": "schedule",
+  "classification": "preserved",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs"
+  },
+  "fixture": {
+    "operation": "list",
+    "method": "GET",
+    "route": "/v1/flows/workspaces/{workspaceId}/schedules",
+    "statusCodes": {
+      "success": [
+        200
+      ],
+      "errors": [
+        {
+          "status": 401,
+          "code": "UNAUTHENTICATED"
+        },
+        {
+          "status": 403,
+          "code": "CROSS_TENANT_VIOLATION"
+        },
+        {
+          "status": 501,
+          "code": "FLOW_SCHEDULING_DISABLED"
+        },
+        {
+          "status": 503,
+          "code": "TEMPORAL_UNAVAILABLE"
+        },
+        {
+          "status": 500,
+          "code": "CONTROL_PLANE_ERROR"
+        }
+      ]
+    },
+    "roles": "Authenticated tenant principal; no definition-write role gate.",
+    "identity": "Verified tenant and workspace; path workspace ownership checked before handler. Never take scope from request input.",
+    "identifierFormat": "{tenantId}:{workspaceId}:{flowId}; flowId retains any colon suffix",
+    "scoping": "List filters tenant:workspace: prefix; foreign per-flow IDs resolve to absent schedules without existence disclosure.",
+    "responseSchema": {
+      "items": [
+        {
+          "name": "scheduleId",
+          "type": "string"
+        },
+        {
+          "name": "flowId",
+          "type": "string"
+        },
+        {
+          "name": "workspaceId",
+          "type": "string"
+        },
+        {
+          "name": "paused",
+          "type": "boolean"
+        },
+        {
+          "name": "note",
+          "type": "string|null"
+        },
+        {
+          "name": "cron",
+          "type": "string[]"
+        },
+        {
+          "name": "nextActionTimes",
+          "type": "ISO-8601 string[]"
+        },
+        {
+          "name": "recentActions",
+          "type": "{scheduledAt:string|null,takenAt:string|null,workflowId:string|null}[] (last ten)"
+        }
+      ]
+    },
+    "errorEnvelope": [
+      "code:string",
+      "message:string"
+    ],
+    "behavior": "Workspace schedules only.",
+    "statusScope": "Includes request-gate workspace ownership; excludes shared transport parsing and optional HTTP idempotency middleware.",
+    "citations": [
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs",
+        "lines": [
+          1399,
+          1413
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs",
+        "lines": [
+          1322,
+          1397
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs",
+        "lines": [
+          1453,
+          1463
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/server.mjs",
+        "lines": [
+          830,
+          831
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs",
+        "lines": [
+          341,
+          480
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/server.mjs",
+        "lines": [
+          1683,
+          1689
+        ]
+      }
+    ]
+  }
+}

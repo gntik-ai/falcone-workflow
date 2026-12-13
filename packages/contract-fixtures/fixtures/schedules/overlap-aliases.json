@@ -1,0 +1,60 @@
+{
+  "id": "schedules.overlap-aliases",
+  "area": "schedule",
+  "classification": "preserved",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs"
+  },
+  "fixture": {
+    "operation": "overlap-aliases",
+    "aliases": [
+      {
+        "alias": "skip",
+        "normalized": "SKIP"
+      },
+      {
+        "alias": "allow",
+        "normalized": "ALLOW_ALL"
+      },
+      {
+        "alias": "allow_all",
+        "normalized": "ALLOW_ALL"
+      },
+      {
+        "alias": "buffer",
+        "normalized": "BUFFER_ONE"
+      },
+      {
+        "alias": "buffer_one",
+        "normalized": "BUFFER_ONE"
+      },
+      {
+        "alias": "buffer_all",
+        "normalized": "BUFFER_ALL"
+      },
+      {
+        "alias": "cancel_other",
+        "normalized": "CANCEL_OTHER"
+      },
+      {
+        "alias": "terminate_other",
+        "normalized": "TERMINATE_OTHER"
+      }
+    ],
+    "rules": "Case-insensitive aliases and SDK enum values; no whitespace trimming; unknown or non-string values yield SKIP.",
+    "default": "SKIP",
+    "catchupWindow": "1m",
+    "citations": [
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs",
+        "lines": [
+          55,
+          80
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,120 @@
+{
+  "id": "schedules.trigger",
+  "area": "schedule",
+  "classification": "preserved",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs"
+  },
+  "fixture": {
+    "operation": "trigger",
+    "method": "POST",
+    "route": "/v1/flows/workspaces/{workspaceId}/flows/{flowId}/schedule/trigger",
+    "statusCodes": {
+      "success": [
+        202
+      ],
+      "errors": [
+        {
+          "status": 401,
+          "code": "UNAUTHENTICATED"
+        },
+        {
+          "status": 403,
+          "code": "CROSS_TENANT_VIOLATION"
+        },
+        {
+          "status": 501,
+          "code": "FLOW_SCHEDULING_DISABLED"
+        },
+        {
+          "status": 503,
+          "code": "TEMPORAL_UNAVAILABLE"
+        },
+        {
+          "status": 500,
+          "code": "CONTROL_PLANE_ERROR"
+        },
+        {
+          "status": 404,
+          "code": "SCHEDULE_NOT_FOUND"
+        },
+        {
+          "status": 429,
+          "code": "QUOTA_EXCEEDED"
+        }
+      ]
+    },
+    "roles": "Authenticated tenant principal; no definition-write role gate.",
+    "identity": "Verified tenant and workspace; path workspace ownership checked before handler. Never take scope from request input.",
+    "identifierFormat": "{tenantId}:{workspaceId}:{flowId}; flowId retains any colon suffix",
+    "scoping": "List filters tenant:workspace: prefix; foreign per-flow IDs resolve to absent schedules without existence disclosure.",
+    "responseSchema": [
+      {
+        "name": "status",
+        "type": "literal triggered"
+      },
+      {
+        "name": "scheduleId",
+        "type": "string"
+      }
+    ],
+    "errorEnvelope": [
+      "code:string",
+      "message:string"
+    ],
+    "behavior": "Quota gate before gateway lookup; immediate run with no overlap override; recurring cadence unchanged.",
+    "statusScope": "Includes request-gate workspace ownership; excludes shared transport parsing and optional HTTP idempotency middleware.",
+    "citations": [
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs",
+        "lines": [
+          1442,
+          1449
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs",
+        "lines": [
+          1322,
+          1397
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs",
+        "lines": [
+          1453,
+          1463
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/server.mjs",
+        "lines": [
+          838,
+          839
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs",
+        "lines": [
+          341,
+          480
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/server.mjs",
+        "lines": [
+          1683,
+          1689
+        ]
+      }
+    ]
+  }
+}
