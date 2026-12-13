@@ -88,3 +88,44 @@ node packages/contract-fixtures/examples/load-fixture.mjs packages/contract-fixt
 selected entry. If you change the id or version, update those explicit arguments
 as well. Remove your temporary `edited.json` when finished. Package tests validate
 all three linked JSON files and execute this same walkthrough against an edited copy.
+
+## Direct Temporal migration inventory (CON-01.t7)
+
+[temporal-callers.json](inventory/temporal-callers.json) records source-derived
+migration blockers, responsible repository/team, and concrete resolutions.
+`src/matrix/migration-items.ts` validates and loads this slice separately until
+CON-01.t9 publishes the combined matrix. Raw Temporal SDK and server compatibility
+is out of scope under [ADR-0001 D3](../../docs/adr/0001-native-falcone-workflow.md).
+Existing Temporal runs finish on Temporal; drain records do not authorize retirement.
+The serverless function/job activity records are design-derived obligations under
+D4 and ADR-0006, not an inspection of the serverless repository or an assertion of
+individual upstream task issue IDs.
+
+[temporal-scan.json](inventory/temporal-scan.json) is the independent scan report
+from the complete Falcone source archive at the commit in `docs/sources.md`.
+It records Git blob hashes and matching line numbers, without vendoring source.
+All 2,806 code/script/YAML files were scanned (lockfiles excluded). Candidates cover
+SDK references (including type-only imports and split package resolution), injected
+workflow/schedule/history APIs, connection construction, and frontend addresses.
+Comment-only lines are skipped; string literals and block-comment fragments are
+conservatively retained. Nineteen reviewed non-callers are test doubles, loader
+interception, or dependency/source assertions. Tests require every scan candidate
+to have either a migration record or an explicit non-caller review rationale;
+removing a caller or adding an untriaged candidate fails coverage.
+
+To reproduce, obtain the Falcone GitHub source archive for
+`47674add95223e6ccd7f6f0dcd11106469a0a30e`, then run from the repository root:
+
+```sh
+python3 tools/scan_temporal_callers.py /path/to/falcone-47674add95223e6ccd7f6f0dcd11106469a0a30e.tar.gz > packages/contract-fixtures/inventory/temporal-scan.json
+pnpm run typecheck
+pnpm run test
+```
+
+Review new candidates and their source before changing the inventory. The scanner
+is a conservative textual discovery aid, not a proof against computed SDK imports
+or arbitrary protocol implementations. The captured report's blob hashes were
+checked against the pinned Git tree. Tests run offline against that report and
+exercise the scanner on synthetic in-memory source; they do not fetch GitHub.
+A complete deployed inventory, callers outside this pinned repository, and the
+serverless deployed task list remain unverified. MIG-01 owns the deployed baseline.
