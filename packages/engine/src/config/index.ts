@@ -136,3 +136,4 @@ export function loadRuntimeConfig(env: Readonly<Record<string, string | undefine
 export function dumpRuntimeConfig(config: RuntimeConfig): string { return JSON.stringify(config); }
 
 export * from './callback.js';
+export * from './worker.js';
