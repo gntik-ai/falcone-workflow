@@ -1,0 +1,58 @@
+{
+  "id": "legacy-semantics.task-inputs",
+  "area": "DSL",
+  "classification": "migration blocker",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "packages/internal-contracts/src/flow-definition.json"
+  },
+  "fixture": {
+    "apiVersion": "v1.0",
+    "category": "task-input-references",
+    "sourceOnly": true,
+    "observed": "Schema accepts an object for task input. Ordinary task dispatch shallow-copies node.input into params; reference-looking strings are passed literally here. Branch expressions alone receive state through evaluateExpression.",
+    "citations": [
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "packages/internal-contracts/src/flow-definition.json",
+        "lines": [
+          218,
+          235
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/workflow-worker/src/workflows/DslInterpreterWorkflow.ts",
+        "lines": [
+          219,
+          239
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/workflow-worker/src/workflows/DslInterpreterWorkflow.ts",
+        "lines": [
+          320,
+          334
+        ]
+      }
+    ],
+    "examples": [
+      {
+        "input": {
+          "value": "${state.previous}"
+        },
+        "params": {
+          "value": "${state.previous}"
+        }
+      },
+      {
+        "input": null,
+        "params": {}
+      }
+    ]
+  },
+  "owner": "gntik-ai/falcone",
+  "resolution": "Establish any downstream task reference resolver before claiming reference expansion semantics."
+}

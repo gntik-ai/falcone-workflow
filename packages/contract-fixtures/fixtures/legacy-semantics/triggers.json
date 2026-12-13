@@ -1,0 +1,103 @@
+{
+  "id": "legacy-semantics.triggers",
+  "area": "DSL",
+  "classification": "migration blocker",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "packages/internal-contracts/src/flow-definition-mapping.json"
+  },
+  "fixture": {
+    "apiVersion": "v1.0",
+    "category": "start-or-signal-and-key-derivation",
+    "sourceOnly": true,
+    "observed": "The mapping advertises StartWorkflowExecution / SignalWithStart for webhook and platform-event, but the inspected executor starts and deduplicates; no signal-with-start dispatch is established. Cron uses a Schedule.",
+    "citations": [
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "packages/internal-contracts/src/flow-definition-mapping.json",
+        "lines": [
+          25,
+          34
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs",
+        "lines": [
+          90,
+          109
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs",
+        "lines": [
+          575,
+          594
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs",
+        "lines": [
+          700,
+          723
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs",
+        "lines": [
+          909,
+          970
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs",
+        "lines": [
+          973,
+          993
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs",
+        "lines": [
+          104,
+          106
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/workflow-worker/src/workflows/DslInterpreterWorkflow.ts",
+        "lines": [
+          156,
+          160
+        ]
+      }
+    ],
+    "triggers": [
+      {
+        "kind": "cron",
+        "dispatch": "Schedule",
+        "key": "tenantId:workspaceId:flowId"
+      },
+      {
+        "kind": "webhook",
+        "dispatch": "start/deduplicate",
+        "triggerId": "flowId:webhook:path (default path: default)",
+        "key": "tenantId:workspaceId:flowId: + wh-{triggerId}-{deliveryId or randomUUID}, with colons in the suffix replaced by underscores"
+      },
+      {
+        "kind": "platform-event",
+        "dispatch": "start/deduplicate",
+        "triggerId": "flowId:platform-event:eventType (default eventType: default)",
+        "key": "tenantId:workspaceId:flowId:pe:triggerId:topic:partition:offset"
+      }
+    ]
+  },
+  "owner": "gntik-ai/falcone",
+  "resolution": "Resolve the documented SignalWithStart versus observed start/dedup behavior before claiming start-or-signal compatibility."
+}

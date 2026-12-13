@@ -1,0 +1,59 @@
+{
+  "id": "legacy-semantics.flow-inputs",
+  "area": "DSL",
+  "classification": "migration blocker",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "packages/internal-contracts/src/flow-definition.json"
+  },
+  "fixture": {
+    "apiVersion": "v1.0",
+    "category": "flow-input-required-default",
+    "sourceOnly": true,
+    "observed": "Schema permits required and default descriptors. Interpreter seeds state from input.state only; it does not apply declared defaults or enforce declared required inputs in this path.",
+    "citations": [
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "packages/internal-contracts/src/flow-definition.json",
+        "lines": [
+          35,
+          60
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/workflow-worker/src/workflows/DslInterpreterWorkflow.ts",
+        "lines": [
+          146,
+          160
+        ]
+      }
+    ],
+    "examples": [
+      {
+        "descriptor": {
+          "type": "string",
+          "required": true,
+          "default": "fallback"
+        },
+        "state": {},
+        "interpreterState": {}
+      },
+      {
+        "descriptor": {
+          "type": "string",
+          "default": "fallback"
+        },
+        "state": {
+          "value": "supplied"
+        },
+        "interpreterState": {
+          "value": "supplied"
+        }
+      }
+    ]
+  },
+  "owner": "gntik-ai/falcone",
+  "resolution": "Determine authoritative flow-input enforcement; reconcile descriptor promises with interpreter state seeding."
+}

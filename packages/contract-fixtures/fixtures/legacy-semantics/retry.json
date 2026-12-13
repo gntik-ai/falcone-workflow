@@ -1,0 +1,37 @@
+{
+  "id": "legacy-semantics.retry",
+  "area": "DSL",
+  "classification": "preserved",
+  "evidence": {
+    "kind": "repository",
+    "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+    "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs"
+  },
+  "fixture": {
+    "apiVersion": "v1.0",
+    "category": "retry-meaning",
+    "sourceOnly": true,
+    "observed": "API retry starts a fresh workflow ID and returns retriedFrom pointing to the original execution; it does not resume a failed node. Source version is reused, or latest if absent. Original execution is unaffected. Despite the comment, original input is omitted.",
+    "citations": [
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "apps/control-plane-executor/src/runtime/flow-executor.mjs",
+        "lines": [
+          1119,
+          1150
+        ]
+      },
+      {
+        "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+        "path": "packages/internal-contracts/src/flow-definition-mapping.json",
+        "lines": [
+          28,
+          28
+        ]
+      }
+    ],
+    "lineage": "linked new run",
+    "inputRestored": false,
+    "taskRetry": "retryPolicy applies to activity attempts, separate from API retry"
+  }
+}
