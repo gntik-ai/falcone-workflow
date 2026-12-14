@@ -12,7 +12,21 @@
     "test": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && node --test \"dist/test-build/**/*.test.js\""
   },
   "devDependencies": {
+    "@types/js-yaml": "4.0.9",
     "@types/node": "22.19.1",
+    "@types/pg": "8.15.6",
+    "@types/ws": "8.18.1",
     "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "@kubernetes/client-node": "1.4.0",
+    "js-yaml": "4.3.3",
+    "pg": "8.16.3"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
   }
 }
