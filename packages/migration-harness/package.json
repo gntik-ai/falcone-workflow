@@ -1,0 +1,22 @@
+{
+  "name": "@falcone-workflow/migration-harness",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/src/inventory/scanner.js",
+  "scripts": {
+    "build": "pnpm --filter @falcone-workflow/contract-fixtures run build && tsc -p tsconfig.json",
+    "typecheck": "pnpm --filter @falcone-workflow/contract-fixtures run build && tsc -p tsconfig.json --noEmit",
+    "test": "pnpm run build && node --test dist/test/inventory/*.test.js",
+    "inventory": "node dist/src/inventory/cli.js"
+  },
+  "dependencies": {
+    "@falcone-workflow/contract-fixtures": "workspace:*",
+    "typescript": "5.9.3",
+    "yaml": "2.8.2"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1"
+  }
+}
