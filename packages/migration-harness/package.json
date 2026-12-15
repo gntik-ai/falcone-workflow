@@ -8,7 +8,7 @@
   "scripts": {
     "build": "pnpm --filter @falcone-workflow/contract-fixtures run build && tsc -p tsconfig.json",
     "typecheck": "pnpm --filter @falcone-workflow/contract-fixtures run build && tsc -p tsconfig.json --noEmit",
-    "test": "pnpm run build && node --test dist/test/inventory/*.test.js",
+    "test": "pnpm run build && node --test \"dist/test/**/*.test.js\"",
     "inventory": "node dist/src/inventory/cli.js"
   },
   "dependencies": {
