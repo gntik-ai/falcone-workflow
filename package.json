@@ -15,5 +15,8 @@
     "overrides": {
       "ajv": "8.17.1"
     }
+  },
+  "devDependencies": {
+    "@types/ws": "8.18.1"
   }
 }
