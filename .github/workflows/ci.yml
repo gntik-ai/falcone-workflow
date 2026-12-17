@@ -54,6 +54,7 @@ jobs:
           curl --fail --location --retry 3 https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64 --output "${RUNNER_TEMP}/kind"
           chmod +x "${RUNNER_TEMP}/kind"
           "${RUNNER_TEMP}/kind" create cluster --name fw-test --wait 120s
+          kubectl --context kind-fw-test create namespace in-falcone-staging
       - name: Test
         env:
           PGHOST: 127.0.0.1
@@ -61,7 +62,8 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: ${{ format('ci-{0}-{1}', github.run_id, github.run_attempt) }}
           PGDATABASE: postgres
-          FW_TEST_NAMESPACE_MODE: create
+          FW_TEST_NAMESPACE_MODE: shared
+          FW_TEST_NAMESPACE: in-falcone-staging
         run: pnpm test
       - name: Delete test cluster
         if: always()
