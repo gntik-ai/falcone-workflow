@@ -21,6 +21,20 @@ jobs:
     name: node
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ${{ format('ci-{0}-{1}', github.run_id, github.run_attempt) }}
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -36,6 +50,14 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
       - name: Test
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+          PGPASSWORD: ${{ format('ci-{0}-{1}', github.run_id, github.run_attempt) }}
+          PGDATABASE: postgres
+          FW_TEST_NAMESPACE_MODE: shared
+          FW_TEST_NAMESPACE: in-falcone-staging
         run: pnpm test
 
   docs:
