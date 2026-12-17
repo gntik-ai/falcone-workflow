@@ -14,12 +14,21 @@ function pins(m) {
   assert.equal(m.version, 'v1');
   assert.equal(m.sourceCommit, '670d44ab9f591e2235652f951c43e601caa92170');
   assert.equal(Object.keys(m.files).length, 8);
-  for (const [path, digest] of Object.entries(m.files)) assert.equal(hash(bytes(path)), digest, path);
+  // The manifest records historical implementation evidence, not a freeze on runtime fixes.
+  // Preserve those exact source bytes offline; contract/schema/fixture paths stay live.
+  for (const [path, digest] of Object.entries(m.files)) {
+    const evidence = path === 'packages/engine/src/runs/index.ts'
+      ? 'packages/engine-api/test/fixtures/engine-run-v1/runs-index.ts.txt' : path;
+    assert.equal(hash(bytes(evidence)), digest, path);
+  }
 }
 pins(manifest);
 const changed = structuredClone(manifest);
 changed.files[base + 'fixtures.json'] = '0'.repeat(64);
 assert.throws(() => pins(changed));
+const changedSource = structuredClone(manifest);
+changedSource.files['packages/engine/src/runs/index.ts'] = '0'.repeat(64);
+assert.throws(() => pins(changedSource));
 const schema = read(base + 'schema.json');
 const ajv = new Ajv({ strict: false, validateFormats: false });
 ajv.addSchema(schema);

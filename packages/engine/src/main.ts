@@ -1,4 +1,4 @@
-import { createServer } from 'node:http';
+import { createServer, type RequestListener } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { loadRuntimeConfig, RuntimeConfigError } from './config/index.js';
 import { liveness, readiness, type DatabaseCheck } from './health/index.js';
@@ -7,6 +7,8 @@ import { liveness, readiness, type DatabaseCheck } from './health/index.js';
 export function startRuntime(options: {
   env?: Readonly<Record<string, string | undefined>>;
   databaseCheck?: DatabaseCheck;
+  /** Internal API configured with approved authentication and pinned validators. */
+  engineApi?: RequestListener;
   /** Embedders may bind the returned server themselves. */
   listen?: boolean;
   log?: (line: string) => void;
@@ -21,7 +23,8 @@ export function startRuntime(options: {
       const status = await readiness(config, check);
       response.statusCode = status.ready ? 200 : 503;
       response.end(JSON.stringify(status));
-    } else { response.statusCode = 404; response.end(); }
+    } else if (options.engineApi && config.role === 'engine') { options.engineApi(request, response); }
+    else { response.statusCode = 404; response.end(); }
   });
   if (options.listen !== false) server.listen(config.healthPort);
   (options.log ?? console.log)(JSON.stringify({ event: 'runtime_starting', version: config.version, role: config.role, dispatchHold: config.role === 'engine' && config.dispatchHold }));

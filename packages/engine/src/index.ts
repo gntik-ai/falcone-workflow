@@ -6,3 +6,4 @@ export { runtimePool, transaction, type ConnectionSettings, type VerifiedScope }
 export * from './runs/index.js';
 
 export * from './definitions/index.js';
+export * from './api/index.js';

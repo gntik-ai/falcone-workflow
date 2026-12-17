@@ -1,0 +1,99 @@
+import type pg from 'pg';
+import { getDefinition, publishDefinition, type DefinitionScope } from '../definitions/index.js';
+import { getRun, startRun, type StartRunRequest } from '../runs/index.js';
+
+export interface ApiRequest {
+  method: string;
+  /** Original path, including any query string. Segments are decoded exactly once. */
+  path: string;
+  /** Parsed JSON. The HTTP host must reject duplicate object keys before dispatch. */
+  body?: unknown;
+}
+export interface ApiResponse { status: number; body: unknown }
+export type ContractValidator = (contract: 'definition' | 'run', schema: string, value: unknown) => boolean;
+/**
+ * Internal v1 transport handler. The host supplies administrator-approved service
+ * authentication and the immutable contract validators. Neither headers nor JSON
+ * establish scope here. No default identity or production authentication stub.
+ */
+export function createEngineApi<Context>(pool: pg.Pool, options: {
+  authenticate(context: Context): Promise<DefinitionScope | undefined>;
+  valid: ContractValidator;
+}) {
+  return async (request: ApiRequest, context: Context): Promise<ApiResponse> => {
+    const scope = await options.authenticate(context);
+    if (!scope || !options.valid('definition', 'Scope', scope)) return { status: 401, body: { reason: 'identity_required' } };
+    if (request.path.includes('?')) return { status: 400, body: { reason: 'invalid_request' } };
+    let segments: string[];
+    try { segments = request.path.split('/').map(decodeURIComponent); }
+    catch { return { status: 400, body: { reason: 'invalid_request' } }; }
+    let result: ApiResponse;
+    let contract: 'definition' | 'run';
+    let schema: string;
+    if (request.method === 'POST' && request.path === '/definitions') {
+      result = await publishDefinition(pool, scope, request.body);
+      contract = 'definition'; schema = result.status < 300 ? 'Publication' : 'Refusal';
+    } else if (request.method === 'GET' && segments.length === 5 && segments[1] === 'definitions' && segments[3] === 'plans') {
+      result = await getDefinition(pool, scope, { flowRef: segments[2], compiledPlanHash: segments[4] });
+      contract = 'definition'; schema = result.status === 200 ? 'Publication' : 'Refusal';
+    } else if (request.method === 'POST' && request.path === '/runs') {
+      if (!options.valid('run', 'StartRunRequest', request.body)) return { status: 400, body: { reason: 'invalid_request' } };
+      result = await startRun(pool, scope, request.body as StartRunRequest);
+      contract = 'run'; schema = result.status < 300 ? 'RunReceipt' : result.status === 409 ? 'IdempotencyConflict' : 'StartRejection';
+    } else if (request.method === 'GET' && segments.length === 3 && segments[1] === 'runs' && segments[2]) {
+      result = await getRun(pool, scope, segments[2]);
+      contract = 'run'; schema = result.status === 200 ? 'RunView' : 'RunNotFound';
+    } else return { status: 404, body: { reason: 'not_found' } };
+    if (!options.valid(contract, schema, result.body)) throw new Error('Engine response violates pinned contract');
+    return result;
+  };
+}
+
+/** Node HTTP host adapter; authentication remains a required deployment injection. */
+export function createEngineHttpHandler(pool: pg.Pool, options: {
+  authenticate(request: import('node:http').IncomingMessage): Promise<DefinitionScope | undefined>;
+  valid: ContractValidator;
+}): import('node:http').RequestListener {
+  const dispatch = createEngineApi(pool, options);
+  return async (request, response) => {
+    response.setHeader('content-type', 'application/json');
+    const send = (result: ApiResponse) => { response.statusCode = result.status; response.end(JSON.stringify(result.body)); };
+    try {
+      let body: unknown;
+      if (request.method === 'POST') {
+        if (request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') {
+          send({ status: 400, body: { reason: 'invalid_request' } }); return;
+        }
+        const chunks: Buffer[] = []; let size = 0;
+        for await (const chunk of request) {
+          const bytes = Buffer.from(chunk); size += bytes.length;
+          if (size > 1024 * 1024) { send({ status: 413, body: { reason: 'invalid_request' } }); return; }
+          chunks.push(bytes);
+        }
+        try { body = parseJson(Buffer.concat(chunks).toString('utf8')); }
+        catch { send({ status: 400, body: { reason: 'invalid_request' } }); return; }
+      }
+      send(await dispatch({ method: request.method ?? '', path: request.url ?? '', ...(body === undefined ? {} : { body }) }, request));
+    } catch { send({ status: 500, body: { reason: 'internal_error' } }); }
+  };
+}
+
+/** JSON.parse establishes grammar; the token walk rejects duplicate decoded keys. */
+function parseJson(source: string): unknown {
+  const result: unknown = JSON.parse(source);
+  const stack: (Set<string> | null)[] = [];
+  const tokens = [...source.matchAll(/"(?:\\.|[^"\\])*"|[{}\[\]:,]/g)].map(m => m[0]);
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    if (token === '{') stack.push(new Set());
+    else if (token === '[') stack.push(null);
+    else if (token === '}' || token === ']') stack.pop();
+    else if (token.startsWith('"') && tokens[i + 1] === ':') {
+      const keys = stack.at(-1)!;
+      const key = JSON.parse(token) as string;
+      if (keys!.has(key)) throw new Error('Duplicate JSON key');
+      keys!.add(key);
+    }
+  }
+  return result;
+}

@@ -1,3 +1,4 @@
+import { compileDefinition, canonical, type Publication } from '../definitions/index.js';
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { transaction, type VerifiedScope } from '../persistence/index.js';
@@ -11,6 +12,7 @@ export interface StartRunRequest {
 /** Published, trusted interpreter data for the alpha task sequence. */
 export interface PlanNode {
   operationId: string; dependencies: string[];
+  type?: 'functions.invoke'; target?: string;
   input?: { kind: 'literal'; value: unknown } | { kind: 'previous_output' };
 }
 export interface PinnedPlan { nodes: PlanNode[] }
@@ -40,12 +42,17 @@ export async function startRun(pool: pg.Pool, scope: VerifiedScope, input: Start
     if (existing.rows[0]) return existing.rows[0].same
       ? { status: 200, body: { runId: existing.rows[0].run_id, acceptance: 'accepted' } }
       : { status: 409, body: { reason: 'idempotency_conflict' } };
-    const resolved = await client.query<{ definition_version: string; interpreter_version: string; plan: PinnedPlan }>(
-      'SELECT definition_version, interpreter_version, plan FROM pinned_plans WHERE tenant_id=$1 AND workspace_id=$2 AND flow_id=$3 AND hash=$4',
+    const resolved = await client.query<{ definition_version: string; interpreter_version: string; plan: PinnedPlan; publication: Publication | null }>(
+      'SELECT definition_version, interpreter_version, plan, publication FROM pinned_plans WHERE tenant_id=$1 AND workspace_id=$2 AND flow_id=$3 AND hash=$4',
       [scope.tenantId, scope.workspaceId, input.flowRef, input.compiledPlanHash]);
     const plan = resolved.rows[0];
     if (!plan) return { status: 422, body: { reason: 'unknown_plan' } };
     if (plan.definition_version !== input.definitionVersion) return { status: 422, body: { reason: 'unsupported_version' } };
+    if (plan.publication) {
+      const p = plan.publication;
+      const expected = compileDefinition({ ...scope, actorSubject: 'engine' }, { flowRef: p.flowRef, definitionVersion: p.definitionVersion, definition: p.definition });
+      if (canonical(expected) !== canonical(p) || p.compiledPlanHash !== input.compiledPlanHash || p.flowRef !== input.flowRef || p.definitionVersion !== plan.definition_version || p.plan.interpreterVersion !== plan.interpreter_version || canonical(p.plan) !== canonical(plan.plan)) throw new Error('Corrupt stored publication');
+    }
     // Alpha supports a single ordered sequence only. Refuse unsupported graphs.
     if (!plan.plan.nodes.length || new Set(plan.plan.nodes.map(n => n.operationId)).size !== plan.plan.nodes.length ||
       plan.plan.nodes.some((node, i) => i === 0 ? node.dependencies.length !== 0 :
@@ -58,7 +65,7 @@ export async function startRun(pool: pg.Pool, scope: VerifiedScope, input: Start
     await client.query('INSERT INTO start_idempotency (tenant_id,workspace_id,flow_id,key,run_id,request) VALUES ($1,$2,$3,$4,$5,$6)', [...key, runId, request]);
     await applyTransition(client, scope, { runId, expectedRevision: 0n, state,
       events: [{ kind: 'run.started', flowRef: input.flowRef }],
-      tasks: plan.plan.nodes.filter(node => node.dependencies.length === 0).map(node => ({ operationId: node.operationId, occurrence: { status: 'ready', input: node.input?.kind === 'literal' ? node.input.value : null, remaining: plan.plan.nodes.slice(1) } })),
+      tasks: plan.plan.nodes.filter(node => node.dependencies.length === 0).map(node => ({ operationId: node.operationId, occurrence: { status: 'ready', type: node.type, target: node.target, input: node.input?.kind === 'literal' ? node.input.value : null, remaining: plan.plan.nodes.slice(1) } })),
       timers: [], outbox: [], audit: [{ id: randomUUID(), payload: { kind: 'run.started' } }] },
     { async append(_client, _scope, _runId, records) {
       if (records.length) throw new Error('Run start does not publish outbox records');
