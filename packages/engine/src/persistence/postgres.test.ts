@@ -1,0 +1,72 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import pg from 'pg';
+import { randomBytes } from 'node:crypto';
+import { migrate } from './migrate.js';
+import { transaction, type ConnectionSettings } from './index.js';
+import { clusterApi, withNamespace } from './harness.js';
+const tables = ['runs','node_occurrences','tasks','attempts','run_events','start_idempotency','audit_records'];
+export function databaseSettings(env: NodeJS.ProcessEnv): ConnectionSettings {
+  for (const name of ['PGHOST','PGPORT','PGUSER','PGPASSWORD','PGDATABASE']) if (!env[name]) throw new Error(`Missing database setting ${name}`);
+  return {host:env.PGHOST!,port:Number(env.PGPORT),user:env.PGUSER!,password:env.PGPASSWORD!,database:env.PGDATABASE!,max:2};
+}
+test('database settings fail closed',()=> { assert.throws(()=>databaseSettings({}),/PGHOST/); });
+test('PostgreSQL migrations, RLS, roles and uniqueness', async () => {
+  const adminSettings = databaseSettings(process.env);
+  await withNamespace(clusterApi(),process.env,async()=> {
+    const suffix = randomBytes(8).toString('hex');
+    const db = `fw_test_${suffix}`, owner = `fw_m_${suffix}`, runtime = `fw_r_${suffix}`;
+    const password = randomBytes(24).toString('hex');
+    const admin = new pg.Client(adminSettings); await admin.connect();
+    let pool: pg.Pool | undefined;
+    try {
+      await admin.query(`CREATE ROLE ${owner} LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
+      await admin.query(`CREATE ROLE ${runtime} LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
+      await admin.query(`CREATE DATABASE ${db} OWNER ${owner}`);
+      const settings = {...adminSettings,database:db,user:owner,password};
+      assert.equal(await migrate(settings,runtime),1);
+      assert.equal(await migrate(settings,runtime),0);
+      await assert.rejects(migrate({...settings,user:runtime},runtime),/must differ/);
+      pool = new pg.Pool({...settings,user:runtime});
+      for (const tenantId of ['a','b']) await transaction(pool,{tenantId,workspaceId:'w'},async c=> {
+        await c.query("INSERT INTO runs (tenant_id,workspace_id,id,state,plan_hash,interpreter_version) VALUES ($1,'w','r','{}','hash','v1')",[tenantId]);
+        await c.query("INSERT INTO node_occurrences VALUES ($1,'w','n','r','{}')",[tenantId]);
+        await c.query("INSERT INTO tasks VALUES ($1,'w','t','r','op',0)",[tenantId]);
+        await c.query("INSERT INTO attempts VALUES ($1,'w','a','t',0)",[tenantId]);
+        await c.query("INSERT INTO run_events VALUES ($1,'w','r',1,'{}')",[tenantId]);
+        await c.query("INSERT INTO start_idempotency VALUES ($1,'w','flow','key','r')",[tenantId]);
+        await c.query("INSERT INTO audit_records VALUES ($1,'w','audit','r','{}')",[tenantId]);
+      });
+      for (const table of tables) {
+        const protection: pg.QueryResult<{ relrowsecurity: boolean; relforcerowsecurity: boolean; owner: string }> = await pool.query(
+          "SELECT relrowsecurity, relforcerowsecurity, pg_get_userbyid(relowner) AS owner FROM pg_class WHERE oid = $1::regclass",
+          [table],
+        );
+        assert.deepEqual(protection.rows, [{ relrowsecurity: true, relforcerowsecurity: true, owner }]);
+        assert.equal((await pool.query(`SELECT * FROM ${table}`)).rowCount,0);
+        await transaction(pool,{tenantId:'a',workspaceId:'w'},async c=> {
+          assert.equal((await c.query(`SELECT * FROM ${table}`)).rowCount,1);
+        });
+        const c = await pool.connect();
+        try {
+          await c.query('SET row_security = off');
+          await assert.rejects(c.query(`SELECT * FROM ${table}`),{code:'42501'});
+        } finally { await c.query('RESET row_security'); c.release(); }
+        for (const sql of [`ALTER TABLE ${table} ADD COLUMN forbidden text`,`DROP TABLE ${table}`,`ALTER TABLE ${table} DISABLE ROW LEVEL SECURITY`,`ALTER TABLE ${table} NO FORCE ROW LEVEL SECURITY`]) await assert.rejects(pool.query(sql),{code:'42501'});
+      }
+      for (const sql of ['CREATE TABLE public.forbidden (id text)', 'CREATE TEMP TABLE forbidden (id text)', 'CREATE SCHEMA forbidden'])
+        await assert.rejects(pool.query(sql),{code:'42501'});
+      await assert.rejects(transaction(pool,undefined,async()=>{throw Error('must not execute');}),/scope is required/);
+      for (const sql of ["INSERT INTO run_events VALUES ('a','w','r',1,'{}')", "INSERT INTO tasks VALUES ('a','w','t2','r','op',0)", "INSERT INTO start_idempotency VALUES ('a','w','flow','key','r')"])
+        await assert.rejects(transaction(pool,{tenantId:'a',workspaceId:'w'},c=>c.query(sql)),{code:'23505'});
+      for (const table of ['run_events','audit_records']) for (const action of ['UPDATE','DELETE'])
+        await assert.rejects(pool.query(action === 'UPDATE' ? `UPDATE ${table} SET payload='{}'` : `DELETE FROM ${table}`),{code:'42501'});
+    } finally {
+      await pool?.end();
+      await admin.query(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`);
+      await admin.query(`DROP ROLE IF EXISTS ${runtime}`);
+      await admin.query(`DROP ROLE IF EXISTS ${owner}`);
+      await admin.end();
+    }
+  });
+});

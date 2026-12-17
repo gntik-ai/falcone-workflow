@@ -2,3 +2,4 @@
 export const ENGINE_NAME = "falcone-workflow";
 export * from './config/index.js';
 export * from './health/index.js';
+export { runtimePool, transaction, type ConnectionSettings, type VerifiedScope } from './persistence/index.js';
