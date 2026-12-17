@@ -3,11 +3,28 @@
 reviewed planning source and the hand-written chapters."""
 import json
 import re
+from render_temporal_classification import render
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / 'docs'
 DESIGN = 'falcone-workflow-design.md'
+
+# Keep the docs-only check independent of Node and workspace dependencies.
+classification = render(ROOT)
+migration_path = DOCS / 'migration.md'
+migration = migration_path.read_text()
+start, end = '<!-- temporal-classification:start -->', '<!-- temporal-classification:end -->'
+if start in migration:
+    assert migration.count(start) == migration.count(end) == 1, 'Invalid classification section markers'
+    before, rest = migration.split(start)
+    _, after = rest.split(end)
+    migration = before + classification + after
+else:
+    assert end not in migration, 'Invalid classification section markers'
+    migration = migration.rstrip() + '\n\n' + classification + '\n'
+migration_path.write_text(migration)
+
 data = json.loads((DOCS / 'planning-source.json').read_text())
 
 # Issue numbers are owned by the publisher and recorded in github-issues.md; items listed

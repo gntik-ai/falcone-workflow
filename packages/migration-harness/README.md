@@ -41,3 +41,41 @@ expressions are masked without rendering; unresolved template names/addresses
 are omitted and need manual review. Other invalid YAML fails the entire scan.
 Names and key names are references, not resolved Secret contents. The synthetic
 fixture tests guard against accidental extraction of sensitive values.
+
+## Temporal data/configuration classification v1
+
+`classification-v1.json` is the reviewed, source-derived disposition ledger.
+It covers every caller, reviewed non-caller and drain obligation in the existing
+Temporal dependency inventory, plus namespaces/retention, definitions, schedule
+overlap/catch-up/pause, trigger/webhook registration, worker routing, search
+attributes, credential references, open runs and closed history. It is not a
+claim that deployed instances or configuration values have been enumerated.
+
+After building, render and validate it with:
+
+```sh
+node packages/migration-harness/dist/src/classification/cli.js
+```
+
+To additionally validate read-only pinned checkouts, pass a reviewed ledger,
+compatibility matrix and the three repository roots:
+
+```sh
+node packages/migration-harness/dist/src/classification/cli.js /path/to/reviewed-plan.json /path/to/matrix.json /path/to/falcone /path/to/falcone-charts /path/to/falcone-serverless
+```
+
+This uses the existing committed-blob scanner and its source pin checks. Every
+scanned record needs a ledger entry identified by `inventoryId(record)`
+(`repository@commit:path:line:kind`); no disposition is inferred for new records.
+Record IDs pin charts and serverless evidence to the exact inspected commits as
+well as pinning Falcone to the matrix. Add explicit entries after review, never
+source excerpts or Secret contents. Missing coverage fails before rendering.
+The source-only ledger shipped here does not contain these additional scans;
+MIG-01 must supply them and deployed configuration evidence before cutover.
+
+`python3 tools/build_docs.py` builds the tool and refreshes the marked section
+of `docs/migration.md` before embedding it in the combined design. The existing
+`git diff --exit-code -- docs/` build check therefore detects stale output.
+Move ordering rejects cycles and missing/non-move predecessors. Native targets
+apply to future admissions; legacy runs drain per ADR-0010, retained data remains
+under #336, and no removal or Temporal history conversion is authorized.

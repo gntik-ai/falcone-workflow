@@ -1,0 +1,535 @@
+{
+  "schemaVersion": 1,
+  "entries": [
+    {
+      "id": "namespaces",
+      "category": "namespaces",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone-charts \u2014 Release/QA maintainers",
+      "detail": "Temporal namespaces and their retention settings remain under #336; native tenant configuration does not copy Temporal namespace retention. Actual deployed names and retention durations require MIG-01 inventory."
+    },
+    {
+      "id": "definitions",
+      "category": "definitions",
+      "disposition": "move",
+      "owner": "gntik-ai/falcone-workflow \u2014 Workflow/runtime maintainers",
+      "detail": "Recreate validated definitions and immutable pinned plans for future starts; never reconstruct plans from Temporal histories.",
+      "target": "Native definition and pinned-plan stores",
+      "predecessors": []
+    },
+    {
+      "id": "credential-references",
+      "category": "credential-references",
+      "disposition": "move",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "Rebind references under Falcone policy and authoritative native run lineage; never copy raw tokens or Secret values. Retain legacy references needed by draining runs.",
+      "target": "Native credential-reference bindings",
+      "predecessors": [
+        "definitions"
+      ]
+    },
+    {
+      "id": "worker-routing",
+      "category": "worker-routing",
+      "disposition": "move",
+      "owner": "gntik-ai/falcone-workflow \u2014 Workflow/runtime maintainers",
+      "detail": "Map task queues to trusted native worker routing and falcone-serverless execution contracts. Keep pinned Temporal workers and queues until runs drain.",
+      "target": "Native task routing and worker contracts",
+      "predecessors": [
+        "definitions",
+        "credential-references"
+      ]
+    },
+    {
+      "id": "search-attributes",
+      "category": "search-attributes",
+      "disposition": "move",
+      "owner": "gntik-ai/falcone-workflow \u2014 Workflow/runtime maintainers",
+      "detail": "Map inventoried query fields to tenant-scoped native metadata/indexes; retain Temporal search attribute registrations for legacy queries. No history import.",
+      "target": "Native run metadata and query projection",
+      "predecessors": [
+        "definitions"
+      ]
+    },
+    {
+      "id": "schedules",
+      "category": "schedules",
+      "disposition": "move",
+      "owner": "gntik-ai/falcone-workflow \u2014 Workflow/runtime maintainers",
+      "detail": "Recreate schedule definitions with explicit overlap, bounded catch-up and pause state; reconcile next occurrences through TIM-03 before enabling admission. Actual values require deployed evidence.",
+      "target": "Native schedules and occurrence ledger",
+      "predecessors": [
+        "definitions",
+        "credential-references",
+        "worker-routing"
+      ]
+    },
+    {
+      "id": "trigger-epoch-handover",
+      "category": "triggers",
+      "disposition": "move",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "Recreate trigger and webhook registrations; schedules must be ready before ownership epoch handover. Apply TIM-03 fencing and MIG-02 recorded backend routing.",
+      "target": "Native trigger registry and admission ownership epochs",
+      "predecessors": [
+        "schedules",
+        "search-attributes",
+        "temporal.apps/control-plane-executor/src/runtime/flow-executor.mjs",
+        "temporal.apps/control-plane-executor/src/runtime/flow-monitoring-executor.mjs",
+        "temporal.apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs",
+        "temporal.apps/control-plane-executor/src/runtime/main.mjs"
+      ]
+    },
+    {
+      "id": "open-runs",
+      "category": "open-runs",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone-workflow \u2014 Workflow/runtime maintainers",
+      "detail": "All open runs, including multi-month waits, approvals, children and their pinned workers, stay on Temporal until closed per ADR-0010. No automatic transfer or history conversion."
+    },
+    {
+      "id": "closed-run-history",
+      "category": "closed-run-history",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone-charts \u2014 Release/QA maintainers",
+      "detail": "Closed-run histories, visibility and access remain on Temporal under the #336 retention manifest. No history conversion or deletion authorization."
+    },
+    {
+      "id": "temporal.apps/control-plane-executor/src/runtime/flow-executor.mjs",
+      "category": "dependency",
+      "disposition": "move",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "Workflow lifecycle, reconciliation and history client. MIG-02 owns backend routing; legacy runs retain their recorded backend.",
+      "target": "Native WorkflowBackend facade integration",
+      "predecessors": [
+        "worker-routing"
+      ]
+    },
+    {
+      "id": "temporal.apps/control-plane-executor/src/runtime/flow-monitoring-executor.mjs",
+      "category": "dependency",
+      "disposition": "move",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "Injected SDK history/describe client for SSE projection. MIG-02 owns backend routing; legacy runs retain their recorded backend.",
+      "target": "Native WorkflowBackend facade integration",
+      "predecessors": [
+        "search-attributes"
+      ]
+    },
+    {
+      "id": "temporal.apps/control-plane-executor/src/runtime/flow-trigger-registry.mjs",
+      "category": "dependency",
+      "disposition": "move",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "Injected SDK schedule CRUD, pause/resume and trigger client. MIG-02 owns backend routing; legacy runs retain their recorded backend.",
+      "target": "Native WorkflowBackend facade integration",
+      "predecessors": [
+        "schedules"
+      ]
+    },
+    {
+      "id": "temporal.apps/control-plane-executor/src/runtime/main.mjs",
+      "category": "dependency",
+      "disposition": "move",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "Separate monitoring and schedule client factories and frontend address wiring. MIG-02 owns backend routing; legacy runs retain their recorded backend.",
+      "target": "Native WorkflowBackend facade integration",
+      "predecessors": [
+        "worker-routing"
+      ]
+    },
+    {
+      "id": "temporal.apps/workflow-worker/src/activities/catalog.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "detail": "Activity Context used by task dispatch. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.apps/workflow-worker/src/activities/cron-execution-token.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "detail": "Activity Context used by cron credential minting. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.apps/workflow-worker/src/activities/errors.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "detail": "Temporal ApplicationFailure conversion. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.apps/workflow-worker/src/activities/execution-token-ref.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "detail": "Activity Context used for authoritative execution credential lineage. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.apps/workflow-worker/src/activities/index.ts",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "detail": "Legacy/harness activity ApplicationFailure binding. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.apps/workflow-worker/src/activities/large-task-run.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "detail": "Legacy large-task activity heartbeat, cancellation and errors. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.apps/workflow-worker/src/activities/llm-batch.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "detail": "LLM batch activity context, heartbeat and errors. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.apps/workflow-worker/src/shared/mapping.ts",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "detail": "Type-only Temporal Duration dependency; no runtime connection. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.apps/workflow-worker/src/worker.ts",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "detail": "Worker NativeConnection, client Connection and ancestry describe/list calls. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.apps/workflow-worker/src/workflows/DslInterpreterWorkflow.ts",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Workflow/runtime maintainers",
+      "detail": "DSL interpreter workflow primitives and Temporal Duration type. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.spikes/add-flows-adr-temporal-spikes/docker-compose.yml",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.spikes/add-flows-adr-temporal-spikes/spike-a/run-kill-resume.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.spikes/add-flows-adr-temporal-spikes/spike-a/run-replay.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.spikes/add-flows-adr-temporal-spikes/spike-a/run-sandbox-check.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.spikes/add-flows-adr-temporal-spikes/spike-a/worker-entry.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.spikes/add-flows-adr-temporal-spikes/spike-a/workflows.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.spikes/add-flows-adr-temporal-spikes/spike-b/run-measurements.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.spikes/add-flows-adr-temporal-spikes/spike-b/worker-entry.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.spikes/add-mcp-workflows-as-tools/spike-flow-task.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.tests/env/docker-compose.yml",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.tests/env/flows-execution-credential-roundtrip.test.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.tests/env/flows-monitoring/execution-stream.test.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.tests/env/flows-monitoring/run.sh",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.tests/env/flows-triggers/run.sh",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.tests/env/flows-triggers/trigger-lifecycle.test.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.tests/env/workflow-worker/_harness.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.tests/env/workflow-worker/approval-cancel.test.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.tests/env/workflow-worker/node-id-naming.test.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.tests/env/workflow-worker/replay.test.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.tests/env/workflow-worker/run.sh",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.tests/env/workflow-worker/sequence-and-retry.test.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.tests/env/workflow-worker/subflow-load-referenced-definition.test.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.tests/env/workflow-worker/version-pinning.test.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.tests/env/workflow-worker/worker-kill-resume.test.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "temporal.tests/unit/large-task-run-activity.test.mjs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone \u2014 Release/QA maintainers",
+      "detail": "Legacy Temporal qualification client, workflow, endpoint or SDK test environment. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "serverless.functions",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone-serverless \u2014 Serverless maintainers",
+      "detail": "Function invocation Temporal activities are design-derived drain obligations, not a scan of falcone-serverless. The design does not enumerate individual upstream Temporal-activity issue IDs; confirm the deployed task list in MIG-01. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "serverless.jobs",
+      "category": "dependency",
+      "disposition": "drain",
+      "owner": "gntik-ai/falcone-serverless \u2014 Serverless maintainers",
+      "detail": "Job/checkpoint Temporal activities are design-derived drain obligations, not a scan of falcone-serverless. The design does not enumerate individual upstream Temporal-activity issue IDs; confirm the deployed task list in MIG-01. Keep legacy integration while its runs drain; native replacement is covered by the ordered configuration moves."
+    },
+    {
+      "id": "reviewed.tests/blackbox/event-trigger-integration.test.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    },
+    {
+      "id": "reviewed.tests/blackbox/flows-api-isolation.test.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    },
+    {
+      "id": "reviewed.tests/blackbox/flows-api.test.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    },
+    {
+      "id": "reviewed.tests/blackbox/flows-audit-events.test.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    },
+    {
+      "id": "reviewed.tests/blackbox/flows-create-validate-schema.test.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    },
+    {
+      "id": "reviewed.tests/blackbox/flows-execution-control-missing-run.test.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    },
+    {
+      "id": "reviewed.tests/blackbox/flows-execution-token-not-in-history.test.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    },
+    {
+      "id": "reviewed.tests/blackbox/flows-execution-token-not-in-memo.test.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    },
+    {
+      "id": "reviewed.tests/blackbox/flows-interpreter.test.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    },
+    {
+      "id": "reviewed.tests/blackbox/flows-quota-evaluator.test.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    },
+    {
+      "id": "reviewed.tests/blackbox/flows-quotas.test.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    },
+    {
+      "id": "reviewed.tests/blackbox/flows-schedule-management.test.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    },
+    {
+      "id": "reviewed.tests/blackbox/flows-task-types.test.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    },
+    {
+      "id": "reviewed.tests/blackbox/flows-tenancy-isolation.test.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    },
+    {
+      "id": "reviewed.tests/blackbox/flows-triggers.test.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    },
+    {
+      "id": "reviewed.tests/blackbox/kind-advanced-profile.test.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    },
+    {
+      "id": "reviewed.tests/fixtures/flows-temporal-boundary-loader.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    },
+    {
+      "id": "reviewed.tests/unit/flow-executor-workflow-id.test.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    },
+    {
+      "id": "reviewed.tests/unit/flow-write-role-gate.test.mjs",
+      "category": "dependency",
+      "disposition": "leave-behind",
+      "owner": "gntik-ai/falcone \u2014 Falcone integration team",
+      "detail": "SDK-shaped test doubles or source/dependency assertions; no real SDK client or API connection. Source/test artifact only; no runtime transfer. Retained Temporal dependencies remain subject to #336."
+    }
+  ],
+  "inspectedFalconeCommit": "47674add95223e6ccd7f6f0dcd11106469a0a30e"
+}
