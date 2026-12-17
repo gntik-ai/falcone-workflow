@@ -11,6 +11,8 @@ export interface TaskCompletion {
 }
 export interface Occurrence {
   status: 'ready' | 'done' | 'failed';
+  type?: 'functions.invoke';
+  target?: string;
   input: unknown;
   remaining: PlanNode[];
   result?: TaskCompletion['result'];
@@ -40,7 +42,7 @@ export async function completeTask(pool: pg.Pool, scope: VerifiedScope, completi
       runId: completion.runId, expectedRevision: completion.expectedRevision, state,
       events: [{ kind: result.status === 'completed' ? 'task.completed' : 'task.failed', operationId: completion.operationId, ...result }],
       tasks: next ? [{ operationId: next.operationId, occurrence: {
-        status: 'ready', input: next.input?.kind === 'previous_output' && result.status === 'completed'
+        status: 'ready', ...(next.type === undefined ? {} : { type: next.type }), ...(next.target === undefined ? {} : { target: next.target }), input: next.input?.kind === 'previous_output' && result.status === 'completed'
           ? result.output : next.input?.kind === 'literal' ? next.input.value : null,
         remaining: occurrence.remaining.slice(1),
       } satisfies Occurrence }] : [], timers: [], outbox: [], audit: [],

@@ -1,3 +1,4 @@
+import { publicationContract } from '../../test/publication-contract.js';
 import { definitionContract } from '../../test/definitions-contract.js';
 import { completionContract } from '../../test/runs/completion-contract.js';
 import { runContract } from '../../test/runs/contract.js';
@@ -15,7 +16,7 @@ export function databaseSettings(env: NodeJS.ProcessEnv): ConnectionSettings {
   return {host:env.PGHOST!,port:Number(env.PGPORT),user:env.PGUSER!,password:env.PGPASSWORD!,database:env.PGDATABASE!,max:2};
 }
 test('database settings fail closed',()=> { assert.throws(()=>databaseSettings({}),/PGHOST/); });
-test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transitions', async () => {
+test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transitions', async t => {
   const adminSettings = databaseSettings(process.env);
   await withNamespace(clusterApi(),process.env,async()=> {
     const suffix = randomBytes(8).toString('hex');
@@ -33,6 +34,8 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       await assert.rejects(migrate({...settings,user:runtime},runtime),/must differ/);
       pool = new pg.Pool({...settings,user:runtime});
       await definitionContract(pool);
+      await t.test('HTTP publication to terminal without seeded plans, with crash recovery',
+        () => publicationContract(pool!, {...settings,user:runtime}));
       // NON-PRODUCTION outbox boundary fixture: no shared-module durability claim.
       const fixture = new pg.Client({...adminSettings,database:db});
       await fixture.connect();
