@@ -23,10 +23,14 @@ export interface TransactionOutbox {
   append(client: pg.PoolClient, scope: VerifiedScope, runId: string,
     records: Transition['outbox']): Promise<void>;
 }
-/** No runtime consumes this unit of work until the pinned STO-03 adapter is available. */
+/** Commit the transition using the shared scoped transaction boundary. */
 export async function commitTransition(pool: pg.Pool, scope: VerifiedScope, change: Transition,
   outbox: TransactionOutbox): Promise<bigint> {
-  return transaction(pool, scope, async client => {
+  return transaction(pool, scope, client => applyTransition(client, scope, change, outbox));
+}
+/** Apply inside an existing unit of work, including run creation. */
+export async function applyTransition(client: pg.PoolClient, scope: VerifiedScope, change: Transition,
+  outbox: TransactionOutbox): Promise<bigint> {
     const key = [scope.tenantId, scope.workspaceId, change.runId];
     const run = await client.query<{ revision: string }>(
       'SELECT revision FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3 FOR UPDATE', key);
@@ -47,5 +51,4 @@ export async function commitTransition(pool: pg.Pool, scope: VerifiedScope, chan
     for (const audit of change.audit) await client.query(
       'INSERT INTO audit_records (tenant_id,workspace_id,run_id,id,payload) VALUES ($1,$2,$3,$4,$5)', [...key, audit.id, JSON.stringify(audit.payload)]);
     return change.expectedRevision + 1n;
-  });
 }

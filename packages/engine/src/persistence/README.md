@@ -46,3 +46,23 @@ the boundary and rollback fixtures, not production outbox durability or relay.
 The real-PostgreSQL transition checks run in the persistence suite, using two
 independent Node processes for the checked-revision race. No dependencies or
 package manifests were changed.
+
+`startRun` and `getRun` are the native run API handlers. Callers must pass the
+facade-verified scope separately from the request. Start resolves `pinned_plans`
+by tenant, workspace, flow and hash and checks the published definition version.
+The publisher provisions immutable trusted plan data (`PinnedPlan`: operation IDs
+and dependency IDs); the runtime has SELECT permission only. No tenant code is
+executed. Nodes with no dependencies supply the initial ready tasks.
+
+Start holds a transaction-scoped advisory lock over the scoped idempotency key.
+JSONB equality compares the contract request, independent of object key order.
+It creates the run and idempotency record, then applies the initial transition
+in that same transaction. The receipt is returned only after COMMIT resolves.
+Transport/database exceptions propagate; callers must retry with the same key
+when a commit outcome is unknown. Get reads current persisted execution status
+within the verified scope. There is no memory fallback or quota reservation.
+
+The PostgreSQL suite uses SIGKILL subprocess fixtures immediately before COMMIT
+and after COMMIT before receipt delivery, plus two independent racing starts.
+It runs unconditionally with the existing CI PostgreSQL settings. Tenant-scope
+changes remain subject to the repository's second-reviewer/operator merge gate.
