@@ -21,6 +21,20 @@ jobs:
     name: node
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ${{ format('ci-{0}-{1}', github.run_id, github.run_attempt) }}
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -35,8 +49,26 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Typecheck
         run: pnpm typecheck
+      - name: Create test cluster
+        run: |
+          curl --fail --location --retry 3 https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64 --output "${RUNNER_TEMP}/kind"
+          chmod +x "${RUNNER_TEMP}/kind"
+          "${RUNNER_TEMP}/kind" create cluster --name fw-test --wait 120s
       - name: Test
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+          PGPASSWORD: ${{ format('ci-{0}-{1}', github.run_id, github.run_attempt) }}
+          PGDATABASE: postgres
+          FW_TEST_NAMESPACE_MODE: create
         run: pnpm test
+      - name: Delete test cluster
+        if: always()
+        run: |
+          if [ -x "${RUNNER_TEMP}/kind" ]; then
+            "${RUNNER_TEMP}/kind" delete cluster --name fw-test
+          fi
 
   docs:
     name: docs
