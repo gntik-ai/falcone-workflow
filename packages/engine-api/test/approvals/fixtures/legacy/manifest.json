@@ -1,0 +1,37 @@
+{
+  "repository": "gntik-ai/falcone",
+  "commit": "47674add95223e6ccd7f6f0dcd11106469a0a30e",
+  "path": "apps/workflow-worker/src/workflows/DslInterpreterWorkflow.ts",
+  "lines": [
+    345,
+    373
+  ],
+  "blob": "5e39e80fda0985f5e49ae2f435fd021861d0c244",
+  "capture": "Source-derived JSON transcriptions, not deployed captures. Undefined actor omitted by JSON serialization. Actor example is synthetic; no metadata added.",
+  "fixtures": [
+    {
+      "file": "approved.json",
+      "schema": "falcone.approval.legacy-v1",
+      "sha256": "0590f6b898ca74682a06e1c2ec54db8974c100b803ec87d06b43d564dcb7eed3",
+      "identityFieldsStripped": []
+    },
+    {
+      "file": "rejected.json",
+      "schema": "falcone.approval.legacy-v1",
+      "sha256": "ebd25f76ea3a49d073eb7158b23d4e8ca6f6bf3fe66b9696b9b3d4e2e5060bcc",
+      "identityFieldsStripped": []
+    },
+    {
+      "file": "approved-actor.json",
+      "schema": "falcone.approval.legacy-v1",
+      "sha256": "e5eb1a0b0b665a44f966f12b900fd318b6345fecddace52919153777c3a5b255",
+      "identityFieldsStripped": []
+    },
+    {
+      "file": "timeout.json",
+      "schema": "falcone.approval.legacy-v1",
+      "sha256": "36a943d3942ad036b7c9dd7f1726356cbdabbc89d795d8ca012cc92677eb8901",
+      "identityFieldsStripped": []
+    }
+  ]
+}

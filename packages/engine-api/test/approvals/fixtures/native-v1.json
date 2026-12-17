@@ -1,0 +1,66 @@
+[
+  {
+    "decision": "approved",
+    "actorSubject": "subject-example",
+    "actorDisplayName": "Reviewer",
+    "decidedAt": "2026-10-30T12:00:00Z",
+    "comment": null,
+    "decisionRevision": 1,
+    "source": "API",
+    "kind": "approved"
+  },
+  {
+    "decision": "rejected",
+    "actorSubject": "subject-example",
+    "actorDisplayName": "Reviewer",
+    "decidedAt": "2026-10-30T12:00:00Z",
+    "comment": null,
+    "decisionRevision": 1,
+    "source": "API",
+    "kind": "rejected",
+    "errorType": "approval.rejected"
+  },
+  {
+    "decision": "rejected",
+    "actorSubject": null,
+    "actorDisplayName": null,
+    "decidedAt": "2026-10-30T12:00:00Z",
+    "comment": null,
+    "decisionRevision": 1,
+    "source": null,
+    "kind": "timedOut",
+    "errorType": "approval.timeout"
+  },
+  {
+    "decision": "approved",
+    "actorSubject": null,
+    "actorDisplayName": null,
+    "decidedAt": "2026-10-30T12:00:00Z",
+    "comment": null,
+    "decisionRevision": 1,
+    "source": null,
+    "kind": "timedOut",
+    "defaultDecision": "approved"
+  },
+  {
+    "decision": "rejected",
+    "actorSubject": null,
+    "actorDisplayName": null,
+    "decidedAt": "2026-10-30T12:00:00Z",
+    "comment": null,
+    "decisionRevision": 1,
+    "source": null,
+    "kind": "timedOut",
+    "defaultDecision": "rejected"
+  },
+  {
+    "decision": "rejected",
+    "actorSubject": null,
+    "actorDisplayName": null,
+    "decidedAt": "2026-10-30T12:00:00Z",
+    "comment": null,
+    "decisionRevision": 1,
+    "source": null,
+    "kind": "cancelled"
+  }
+]

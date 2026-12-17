@@ -1,0 +1,38 @@
+{
+  "$id": "falcone.approval.legacy-v1",
+  "type": "object",
+  "required": [
+    "approved",
+    "timedOut"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "approved": {
+      "type": "boolean"
+    },
+    "timedOut": {
+      "type": "boolean"
+    },
+    "actor": {
+      "type": "string"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "timedOut": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "approved": {
+            "const": false
+          }
+        }
+      }
+    }
+  ]
+}
