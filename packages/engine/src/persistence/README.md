@@ -30,3 +30,19 @@ fails when these prerequisites are absent; it does not skip integration checks.
 
 This implementation reconciles the previously reviewed #382 delivery at commit
 70d9b94c71f5a17015d432a31220e70e2d4d663d with the current checkout.
+
+`commitTransition` reuses the scoped transaction and locks the scoped run before
+checking its bigint revision. Events allocate consecutive per-run sequence numbers
+under that lock. Task operation IDs must be stable logical successor identities
+(including occurrence identity for loops); task row IDs derive from run and
+operation IDs. Timer IDs likewise identify logical occurrences. Duplicate work
+fails the transaction rather than silently dropping a successor.
+
+The caller supplies the outbox transaction adapter. No adapter is selected by
+runtime code. STO-03's pinned export/path/version and transaction compatibility
+remain a production integration gate (gntik-ai/falcone #1331, #1356, #1381;
+ADR-0004). `nonProductionOutboxSimulator` and its test-owned table exercise only
+the boundary and rollback fixtures, not production outbox durability or relay.
+The real-PostgreSQL transition checks run in the persistence suite, using two
+independent Node processes for the checked-revision race. No dependencies or
+package manifests were changed.

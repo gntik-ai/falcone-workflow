@@ -16,17 +16,28 @@ export async function migrate(settings: ConnectionSettings, runtimeRole: string)
     await client.query('SET LOCAL search_path = public, pg_catalog');
     await client.query('CREATE TABLE IF NOT EXISTS public.engine_migrations (version integer PRIMARY KEY)');
     const applied = await client.query('SELECT version FROM public.engine_migrations WHERE version=1');
-    if (applied.rowCount) { await client.query('COMMIT'); return 0; }
-    await client.query(await readFile(new URL('../../migrations/001_initial.sql', import.meta.url), 'utf8').catch(() => readFile(new URL('../../../../migrations/001_initial.sql', import.meta.url), 'utf8')));
-    await client.query('REVOKE TEMPORARY ON DATABASE ' + '"' + settings.database.replaceAll('"', '""') + '" FROM PUBLIC');
-    const role = '"' + runtimeRole.replaceAll('"', '""') + '"';
-    await client.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
-    await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON runs, node_occurrences, tasks, attempts, start_idempotency TO ${role}`);
-    await client.query(`GRANT SELECT, INSERT ON run_events, audit_records TO ${role}`);
-    const privileges = await client.query("SELECT has_schema_privilege($1, 'public', 'CREATE') OR has_database_privilege($1, current_database(), 'CREATE,TEMPORARY') AS ddl", [runtimeRole]);
-    if (privileges.rows[0].ddl) throw new Error('Runtime role must have no DDL privileges');
-    await client.query('INSERT INTO public.engine_migrations VALUES (1)');
-    await client.query('COMMIT'); return 1;
+    let count = 0;
+    if (!applied.rowCount) {
+      await client.query(await readFile(new URL('../../migrations/001_initial.sql', import.meta.url), 'utf8').catch(() => readFile(new URL('../../../../migrations/001_initial.sql', import.meta.url), 'utf8')));
+      await client.query('REVOKE TEMPORARY ON DATABASE ' + '"' + settings.database.replaceAll('"', '""') + '" FROM PUBLIC');
+      const role = '"' + runtimeRole.replaceAll('"', '""') + '"';
+      await client.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
+      await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON runs, node_occurrences, tasks, attempts, start_idempotency TO ${role}`);
+      await client.query(`GRANT SELECT, INSERT ON run_events, audit_records TO ${role}`);
+      const privileges = await client.query("SELECT has_schema_privilege($1, 'public', 'CREATE') OR has_database_privilege($1, current_database(), 'CREATE,TEMPORARY') AS ddl", [runtimeRole]);
+      if (privileges.rows[0].ddl) throw new Error('Runtime role must have no DDL privileges');
+      await client.query('INSERT INTO public.engine_migrations VALUES (1)');
+      count++;
+    }
+    const transitions = await client.query('SELECT version FROM public.engine_migrations WHERE version=2');
+    if (!transitions.rowCount) {
+      await client.query(await readFile(new URL('../../migrations/002_transitions.sql', import.meta.url), 'utf8').catch(() => readFile(new URL('../../../../migrations/002_transitions.sql', import.meta.url), 'utf8')));
+      const role = '"' + runtimeRole.replaceAll('"', '""') + '"';
+      await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON timers TO ${role}`);
+      await client.query('INSERT INTO public.engine_migrations VALUES (2)');
+      count++;
+    }
+    await client.query('COMMIT'); return count;
   } catch (error) { await client.query('ROLLBACK'); throw error; }
   finally { await client.end(); }
 }
