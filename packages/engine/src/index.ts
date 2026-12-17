@@ -4,3 +4,5 @@ export * from './config/index.js';
 export * from './health/index.js';
 export { runtimePool, transaction, type ConnectionSettings, type VerifiedScope } from './persistence/index.js';
 export * from './runs/index.js';
+
+export * from './definitions/index.js';

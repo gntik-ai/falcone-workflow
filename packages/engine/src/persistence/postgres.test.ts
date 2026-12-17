@@ -1,3 +1,4 @@
+import { definitionContract } from '../../test/definitions-contract.js';
 import { completionContract } from '../../test/runs/completion-contract.js';
 import { runContract } from '../../test/runs/contract.js';
 import { transitionContract } from '../../test/transitions/contract.js';
@@ -27,16 +28,19 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       await admin.query(`CREATE ROLE ${runtime} LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
       await admin.query(`CREATE DATABASE ${db} OWNER ${owner}`);
       const settings = {...adminSettings,database:db,user:owner,password};
-      assert.equal(await migrate(settings,runtime),3);
+      assert.equal(await migrate(settings,runtime),4);
       assert.equal(await migrate(settings,runtime),0);
       await assert.rejects(migrate({...settings,user:runtime},runtime),/must differ/);
       pool = new pg.Pool({...settings,user:runtime});
+      await definitionContract(pool);
       // NON-PRODUCTION outbox boundary fixture: no shared-module durability claim.
       const fixture = new pg.Client({...adminSettings,database:db});
       await fixture.connect();
       try {
-        await fixture.query(`INSERT INTO pinned_plans VALUES ('a','w','flow','published','v1','v1','{"nodes":[{"operationId":"first","dependencies":[]},{"operationId":"later","dependencies":["first"]}]}')`);
-        await fixture.query('INSERT INTO pinned_plans VALUES ($1,$2,$3,$4,$5,$6,$7)', ['a','w','sequence','sequence','v1','v1', JSON.stringify({ nodes: [{ operationId: 'one', dependencies: [] }, { operationId: 'two', dependencies: ['one'], input: { kind: 'previous_output' } }, { operationId: 'three', dependencies: ['two'], input: { kind: 'literal', value: 'literal' } }] })]);
+        await fixture.query(`INSERT INTO pinned_plans (tenant_id,workspace_id,flow_id,hash,definition_version,interpreter_version,plan) VALUES ('a','w','flow','published','v1','v1','{"nodes":[{"operationId":"first","dependencies":[]},{"operationId":"later","dependencies":["first"]}]}')`);
+        await fixture.query('INSERT INTO pinned_plans (tenant_id,workspace_id,flow_id,hash,definition_version,interpreter_version,plan) VALUES ($1,$2,$3,$4,$5,$6,$7)', ['a','w','sequence','sequence','v1','v1', JSON.stringify({ nodes: [{ operationId: 'one', dependencies: [] }, { operationId: 'two', dependencies: ['one'], input: { kind: 'previous_output' } }, { operationId: 'three', dependencies: ['two'], input: { kind: 'literal', value: 'literal' } }] })]);
+        await assert.rejects(fixture.query('UPDATE pinned_plans SET plan=plan'), {code:'55000'});
+        await assert.rejects(fixture.query('DELETE FROM pinned_plans'), {code:'55000'});
         await fixture.query('CREATE TABLE test_outbox_simulator (tenant_id text NOT NULL, workspace_id text NOT NULL, run_id text NOT NULL, id text NOT NULL, payload jsonb NOT NULL, PRIMARY KEY (tenant_id,workspace_id,id))');
         await fixture.query(`GRANT SELECT, INSERT ON test_outbox_simulator TO ${runtime}`);
       } finally { await fixture.end(); }
