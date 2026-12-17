@@ -1,3 +1,4 @@
+import { runContract } from '../../test/runs/contract.js';
 import { transitionContract } from '../../test/transitions/contract.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,7 +26,7 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       await admin.query(`CREATE ROLE ${runtime} LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
       await admin.query(`CREATE DATABASE ${db} OWNER ${owner}`);
       const settings = {...adminSettings,database:db,user:owner,password};
-      assert.equal(await migrate(settings,runtime),2);
+      assert.equal(await migrate(settings,runtime),3);
       assert.equal(await migrate(settings,runtime),0);
       await assert.rejects(migrate({...settings,user:runtime},runtime),/must differ/);
       pool = new pg.Pool({...settings,user:runtime});
@@ -33,6 +34,7 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       const fixture = new pg.Client({...adminSettings,database:db});
       await fixture.connect();
       try {
+        await fixture.query(`INSERT INTO pinned_plans VALUES ('a','w','flow','published','v1','v1','{"nodes":[{"operationId":"first","dependencies":[]},{"operationId":"later","dependencies":["first"]}]}')`);
         await fixture.query('CREATE TABLE test_outbox_simulator (tenant_id text NOT NULL, workspace_id text NOT NULL, run_id text NOT NULL, id text NOT NULL, payload jsonb NOT NULL, PRIMARY KEY (tenant_id,workspace_id,id))');
         await fixture.query(`GRANT SELECT, INSERT ON test_outbox_simulator TO ${runtime}`);
       } finally { await fixture.end(); }
@@ -71,6 +73,7 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       for (const table of ['run_events','audit_records']) for (const action of ['UPDATE','DELETE'])
         await assert.rejects(pool.query(action === 'UPDATE' ? `UPDATE ${table} SET payload='{}'` : `DELETE FROM ${table}`),{code:'42501'});
       await transitionContract(pool, {...settings,user:runtime});
+      await runContract(pool, {...settings,user:runtime});
     } finally {
       await pool?.end();
       await admin.query(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`);

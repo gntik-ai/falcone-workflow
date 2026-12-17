@@ -37,6 +37,14 @@ export async function migrate(settings: ConnectionSettings, runtimeRole: string)
       await client.query('INSERT INTO public.engine_migrations VALUES (2)');
       count++;
     }
+    const starts = await client.query('SELECT version FROM public.engine_migrations WHERE version=3');
+    if (!starts.rowCount) {
+      await client.query(await readFile(new URL('../../migrations/003_run_start.sql', import.meta.url), 'utf8').catch(() => readFile(new URL('../../../../migrations/003_run_start.sql', import.meta.url), 'utf8')));
+      const role = '"' + runtimeRole.replaceAll('"', '""') + '"';
+      await client.query(`GRANT SELECT ON pinned_plans TO ${role}`);
+      await client.query('INSERT INTO public.engine_migrations VALUES (3)');
+      count++;
+    }
     await client.query('COMMIT'); return count;
   } catch (error) { await client.query('ROLLBACK'); throw error; }
   finally { await client.end(); }
