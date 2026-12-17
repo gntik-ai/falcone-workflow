@@ -3,17 +3,15 @@
 reviewed planning source and the hand-written chapters."""
 import json
 import re
-import subprocess
+from render_temporal_classification import render
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / 'docs'
 DESIGN = 'falcone-workflow-design.md'
 
-# Build the TypeScript planning tool from source, never trust a stale dist artifact.
-subprocess.run(['pnpm', '--filter', '@falcone-workflow/migration-harness', 'build'], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
-classification = subprocess.check_output(
-    ['node', 'packages/migration-harness/dist/src/classification/cli.js'], cwd=ROOT, text=True).rstrip('\n')
+# Keep the docs-only check independent of Node and workspace dependencies.
+classification = render(ROOT)
 migration_path = DOCS / 'migration.md'
 migration = migration_path.read_text()
 start, end = '<!-- temporal-classification:start -->', '<!-- temporal-classification:end -->'
