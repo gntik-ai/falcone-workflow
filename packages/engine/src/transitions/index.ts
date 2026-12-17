@@ -13,7 +13,7 @@ export interface Transition {
   expectedRevision: bigint;
   state: unknown;
   events: readonly unknown[];
-  tasks: readonly { operationId: string }[];
+  tasks: readonly { operationId: string; occurrence?: unknown }[];
   timers: readonly { id: string; dueAt: Date }[];
   outbox: readonly { id: string; payload: unknown }[];
   audit: readonly { id: string; payload: unknown }[];
@@ -42,9 +42,14 @@ export async function applyTransition(client: pg.PoolClient, scope: VerifiedScop
     for (const event of change.events) await client.query(
       'INSERT INTO run_events VALUES ($1,$2,$3,$4,$5)', [...key, String(++sequence), JSON.stringify(event)]);
     await client.query('UPDATE runs SET state=$4, revision=revision+1 WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3', [...key, JSON.stringify(change.state)]);
-    for (const task of change.tasks) await client.query(
+    for (const task of change.tasks) {
+      if (task.occurrence !== undefined) await client.query(
+        'INSERT INTO node_occurrences (tenant_id,workspace_id,run_id,id,state) VALUES ($1,$2,$3,$4,$5)',
+        [...key, JSON.stringify([change.runId, task.operationId]), JSON.stringify(task.occurrence)]);
+      await client.query(
       'INSERT INTO tasks (tenant_id,workspace_id,run_id,id,operation_id) VALUES ($1,$2,$3,$4,$5)',
       [...key, JSON.stringify([change.runId, task.operationId]), task.operationId]);
+    }
     for (const timer of change.timers) await client.query(
       'INSERT INTO timers VALUES ($1,$2,$3,$4,$5)', [...key, timer.id, timer.dueAt]);
     await outbox.append(client, scope, change.runId, change.outbox);
