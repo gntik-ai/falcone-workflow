@@ -8,12 +8,18 @@ export interface StartRunRequest {
   labels?: Record<string, string>;
   attributes?: Record<string, { type: 'string' | 'number' | 'boolean' | 'datetime'; value: string | number | boolean }>;
 }
-/** Published, trusted interpreter data. Nodes without dependencies are initially ready. */
-export interface PinnedPlan { nodes: { operationId: string; dependencies: string[] }[] }
+/** Published, trusted interpreter data for the alpha task sequence. */
+export interface PlanNode {
+  operationId: string; dependencies: string[];
+  input?: { kind: 'literal'; value: unknown } | { kind: 'previous_output' };
+}
+export interface PinnedPlan { nodes: PlanNode[] }
 export interface RunView {
   runId: string; acceptance: 'accepted';
   executionStatus: 'pending' | 'running' | 'waiting' | 'terminal';
   terminalOutcome: 'none' | 'succeeded' | 'failed' | 'cancelled' | 'terminated';
+  output?: unknown;
+  error?: unknown;
 }
 export type StartResult = { status: 200 | 201; body: { runId: string; acceptance: 'accepted' } }
   | { status: 409; body: { reason: 'idempotency_conflict' } }
@@ -40,6 +46,11 @@ export async function startRun(pool: pg.Pool, scope: VerifiedScope, input: Start
     const plan = resolved.rows[0];
     if (!plan) return { status: 422, body: { reason: 'unknown_plan' } };
     if (plan.definition_version !== input.definitionVersion) return { status: 422, body: { reason: 'unsupported_version' } };
+    // Alpha supports a single ordered sequence only. Refuse unsupported graphs.
+    if (!plan.plan.nodes.length || new Set(plan.plan.nodes.map(n => n.operationId)).size !== plan.plan.nodes.length ||
+      plan.plan.nodes.some((node, i) => i === 0 ? node.dependencies.length !== 0 :
+        node.dependencies.length !== 1 || node.dependencies[0] !== plan.plan.nodes[i - 1]!.operationId))
+      return { status: 422, body: { reason: 'unsupported_version' } };
     const runId = randomUUID();
     const state: RunView = { runId, acceptance: 'accepted', executionStatus: 'pending', terminalOutcome: 'none' };
     await client.query('INSERT INTO runs (tenant_id,workspace_id,id,root_id,state,plan_hash,interpreter_version) VALUES ($1,$2,$3,$3,$4,$5,$6)',
@@ -47,7 +58,7 @@ export async function startRun(pool: pg.Pool, scope: VerifiedScope, input: Start
     await client.query('INSERT INTO start_idempotency (tenant_id,workspace_id,flow_id,key,run_id,request) VALUES ($1,$2,$3,$4,$5,$6)', [...key, runId, request]);
     await applyTransition(client, scope, { runId, expectedRevision: 0n, state,
       events: [{ kind: 'run.started', flowRef: input.flowRef }],
-      tasks: plan.plan.nodes.filter(node => node.dependencies.length === 0).map(node => ({ operationId: node.operationId })),
+      tasks: plan.plan.nodes.filter(node => node.dependencies.length === 0).map(node => ({ operationId: node.operationId, occurrence: { status: 'ready', input: node.input?.kind === 'literal' ? node.input.value : null, remaining: plan.plan.nodes.slice(1) } })),
       timers: [], outbox: [], audit: [{ id: randomUUID(), payload: { kind: 'run.started' } }] },
     { async append(_client, _scope, _runId, records) {
       if (records.length) throw new Error('Run start does not publish outbox records');
@@ -63,3 +74,5 @@ export async function getRun(pool: pg.Pool, scope: VerifiedScope, runId: string)
     return result.rows[0] ? { status: 200, body: result.rows[0].state } : { status: 404, body: { reason: 'not_found' } };
   });
 }
+
+export * from './completion.js';

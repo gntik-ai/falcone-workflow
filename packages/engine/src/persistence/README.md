@@ -66,3 +66,19 @@ The PostgreSQL suite uses SIGKILL subprocess fixtures immediately before COMMIT
 and after COMMIT before receipt delivery, plus two independent racing starts.
 It runs unconditionally with the existing CI PostgreSQL settings. Tenant-scope
 changes remain subject to the repository's second-reviewer/operator merge gate.
+
+Alpha task sequences use the engine-owned `PinnedPlan` shape in `runs/index.ts`.
+Nodes are ordered and each node after the first depends only on its predecessor.
+An optional node `input` is either `{ kind: 'literal', value: ... }` or
+`{ kind: 'previous_output' }`; omitted inputs are `null`. Other graphs are refused
+at start. This is an internal alpha representation, not a definition publication
+contract.
+
+`completeTask` is the trusted worker-facing interpreter step, supplied with verified
+scope, run ID, operation ID, expected run revision, and a completed output or failed
+error. It locks the run and uses `applyTransition` in the same transaction as the
+occurrence update. Ready occurrences retain input and the remaining pinned sequence,
+so progression never depends on process memory or a mutable plan lookup. A completed
+occurrence returns `duplicate`; a revision mismatch returns `stale`; neither writes.
+Each task contributes one ordered task event and one revision, including the final
+task, whose transition also stores the terminal outcome and output or error.

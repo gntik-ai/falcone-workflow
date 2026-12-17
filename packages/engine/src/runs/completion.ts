@@ -1,0 +1,52 @@
+import type pg from 'pg';
+import { transaction, type VerifiedScope } from '../persistence/index.js';
+import { applyTransition } from '../transitions/index.js';
+import type { PlanNode, RunView } from './index.js';
+
+export interface TaskCompletion {
+  runId: string;
+  operationId: string;
+  expectedRevision: bigint;
+  result: { status: 'completed'; output: unknown } | { status: 'failed'; error: unknown };
+}
+export interface Occurrence {
+  status: 'ready' | 'done' | 'failed';
+  input: unknown;
+  remaining: PlanNode[];
+  result?: TaskCompletion['result'];
+}
+export type CompletionResult = { status: 'committed'; revision: bigint }
+  | { status: 'duplicate' | 'stale' | 'not_ready' | 'not_found' };
+
+/** Internal trusted worker boundary. Scope comes from authenticated run lineage. */
+export async function completeTask(pool: pg.Pool, scope: VerifiedScope, completion: TaskCompletion): Promise<CompletionResult> {
+  return transaction(pool, scope, async client => {
+    const key = [scope.tenantId, scope.workspaceId, completion.runId];
+    const run = (await client.query<{ revision: string; state: RunView }>(
+      'SELECT revision,state FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3 FOR UPDATE', key)).rows[0];
+    if (!run) return { status: 'not_found' };
+    const id = JSON.stringify([completion.runId, completion.operationId]);
+    const occurrence = (await client.query<{ state: Occurrence }>(
+      'SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, id])).rows[0]?.state;
+    if (occurrence && occurrence.status !== 'ready') return { status: 'duplicate' };
+    if (BigInt(run.revision) !== completion.expectedRevision) return { status: 'stale' };
+    if (!occurrence || run.state.executionStatus === 'terminal') return { status: 'not_ready' };
+    const result = completion.result;
+    const next = result.status === 'completed' ? occurrence.remaining[0] : undefined;
+    const state: RunView = { ...run.state, executionStatus: next ? 'running' : 'terminal',
+      terminalOutcome: next ? 'none' : result.status === 'completed' ? 'succeeded' : 'failed',
+      ...(!next ? result.status === 'completed' ? { output: result.output } : { error: result.error } : {}) };
+    const revision = await applyTransition(client, scope, {
+      runId: completion.runId, expectedRevision: completion.expectedRevision, state,
+      events: [{ kind: result.status === 'completed' ? 'task.completed' : 'task.failed', operationId: completion.operationId, ...result }],
+      tasks: next ? [{ operationId: next.operationId, occurrence: {
+        status: 'ready', input: next.input?.kind === 'previous_output' && result.status === 'completed'
+          ? result.output : next.input?.kind === 'literal' ? next.input.value : null,
+        remaining: occurrence.remaining.slice(1),
+      } satisfies Occurrence }] : [], timers: [], outbox: [], audit: [],
+    }, { async append() {} });
+    await client.query('UPDATE node_occurrences SET state=$5 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4',
+      [...key, id, JSON.stringify({ ...occurrence, status: result.status === 'completed' ? 'done' : 'failed', result })]);
+    return { status: 'committed', revision };
+  });
+}
