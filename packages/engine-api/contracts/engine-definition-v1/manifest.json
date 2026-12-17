@@ -1,0 +1,10 @@
+{
+  "contract": "ctr-engine-definition-api",
+  "version": "v1",
+  "files": {
+    "packages/engine-api/contracts/engine-definition-v1/README.md": "16c0ac1517ab0542227c700c86bcddfdb27a783de4d17789da5f1010046677a4",
+    "packages/engine-api/contracts/engine-definition-v1/contract.mjs": "5fc13869ee6fc8023f21084a9c1b5d4f27a4021cc0896723edf10053fde24b90",
+    "packages/engine-api/contracts/engine-definition-v1/fixtures.json": "f804a4a3e75a1a18854cd1336e16a6d400ed05c1f477e612b943c67720288db2",
+    "packages/engine-api/contracts/engine-definition-v1/schema.json": "6b1fe478aff013cdeb374b45f8d8ee193a79dadbe2c8bdf7525b1239441fd1ef"
+  }
+}
