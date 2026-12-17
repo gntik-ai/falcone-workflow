@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { access, readdir } from 'node:fs/promises';
 import { test } from 'node:test';
 
-// Compiled location: <package>/test/dist/test/metrics/build-output.test.js.
+// Compiled location: <package>/dist/test-build/test/metrics/build-output.test.js.
 const packageDirectory = new URL('../../../../', import.meta.url);
 
 test('production build emits the package entry point and metrics without JavaScript in test sources', async () => {
@@ -13,4 +13,12 @@ test('production build emits the package entry point and metrics without JavaScr
   assert.equal(entry.ENGINE_NAME, 'falcone-workflow');
   const files = await readdir(new URL('test/', packageDirectory), { recursive: true });
   assert.deepEqual(files.filter(file => !file.startsWith('dist/') && file.endsWith('.js')), []);
+});
+
+test('production build excludes transition test fixtures', async () => {
+  for (const fixture of ['transitions/contract', 'transitions/race-process', 'persistence/outbox-simulator']) {
+    for (const extension of ['js', 'd.ts', 'js.map']) {
+      await assert.rejects(access(new URL('dist/' + fixture + '.' + extension, packageDirectory)), { code: 'ENOENT' });
+    }
+  }
 });
