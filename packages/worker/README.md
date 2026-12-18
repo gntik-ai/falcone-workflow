@@ -151,3 +151,11 @@ merged commit and root test output after publication; verify #420 consumes these
 exports. Falcone #2166 remains the first staging flow evidence. To roll back, stop
 worker invocation using administrator controls, then revert through review;
 missing binding or configuration always fails closed.
+
+The alpha file host loads an Ed25519 PKCS8 private key once from the mounted Secret file named by
+`FWA_WORKER_SIGNING_KEY_FILE`. Its `workerIdentity` configuration supplies issuer, audience, caller,
+keyId and actorSubject. Each engine request gets a newly signed 60-second assertion; the engine's
+matching public trust configuration and lifetime bound remain unchanged. Startup fails closed if the
+key is absent, unreadable or invalid. Restart to replace keys. This long-lived worker key is restricted
+to non-production alpha use and must be replaced before production; security qualification remains open.
+See `deploy/alpha/README.md` for provisioning and the distinct facade and invoke credentials.

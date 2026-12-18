@@ -1,6 +1,8 @@
 # NOTICE: NON-PRODUCTION ALPHA. Single replica, no high availability, no dashboards or alerts.
 # For non-production alpha use only. Do not install in a production namespace.
 # Rendered by `render.js`; never apply this template directly. No secret value belongs here.
+# engine.json workerIdentity pins the worker Ed25519 public key and key ID.
+# Keep this public trust separate from facadeIdentity; no private key is mounted here.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

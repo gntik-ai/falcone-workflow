@@ -6,7 +6,7 @@ const digest = (c: string) => `registry.invalid/falcone/engine@sha256:${c.repeat
 const good: RenderValues = {
   namespace: 'fw-alpha-test', engineImage: digest('a'), workerImage: digest('b').replace('engine', 'worker'),
   runtimeDbSecret: 'fw-db-runtime', migrationDbSecret: 'fw-db-migration', engineConfigmap: 'fw-engine-config', workerConfigmap: 'fw-worker-config',
-  dispatchSecret: 'fw-dispatch', dispatchSecretKey: 'credential', invokeSecret: 'fw-invoke', invokeSecretKey: 'credential',
+  workerSigningSecret: 'fw-dispatch', workerSigningSecretKey: 'credential', invokeSecret: 'fw-invoke', invokeSecretKey: 'credential',
   facadeNamespace: 'falcone', facadePodName: 'falcone-facade', falconeNamespace: 'falcone', falconePodName: 'falcone-gateway', falconePort: '8080',
   databaseCidr: '10.0.0.5/32', databasePort: '5432',
 };
@@ -69,4 +69,12 @@ test('network policies admit only the facade and worker to the engine and limit 
 test('argument parsing rejects unknown flags', () => {
   assert.throws(() => parseArgs(['--bogus', 'x']), RenderError);
   assert.equal(parseArgs(['--namespace', 'x', '--engine-image', 'y']).values.engineImage, 'y');
+});
+
+test('render refuses key material and pre-signed assertions in arbitrary fields', () => {
+  for (const value of ['-----BEGIN PRIVATE KEY-----', 'abcdefghijk.abcdefghijk.abcdefghijk']) {
+    const { objects } = render(good);
+    objects[0]!.data = { unexpected: value };
+    assert.throws(() => checkObjects(objects, 'fw-alpha-test'), /key material or assertions/);
+  }
 });

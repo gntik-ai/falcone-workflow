@@ -25,7 +25,7 @@ CI does not publish them. Push them and note each `repo@sha256:<digest>`; manife
 |---|---|---|
 | Secret (runtime DB) | `url` (`postgres://host:port/db`, no userinfo), `user`, `password` | engine, migration Job (`user` names the runtime role) |
 | Secret (migration DB) | `url` (`postgres://migrator:...@host:port/db`) | migration Job only |
-| Secret (dispatch) | one key holding the signed worker assertion | worker |
+| Secret (worker signing) | one key holding an Ed25519 PKCS8 PEM private key | worker |
 | Secret (invoke) | one key holding Falcone's signed service credential | worker |
 | ConfigMap (engine) | `engine.json`, see below | engine |
 | ConfigMap (worker) | `worker.json`, see below | worker |
@@ -40,11 +40,26 @@ migration Secret, and the entry point exits non-zero when run as the runtime rol
 (Ed25519 SPKI PEM public keys; the two callers must differ).
 
 `worker.json`: `{ "scope": {tenantId,workspaceId}, "engineOrigin": "http://fw-alpha-engine:8080", "falconeOrigin": "...",
-"invokeRoute": {"schemaVersion":1,"invokeRouteSecret":{name,key}}, "serviceCredentialTrust": {issuer,audience,keyId,verificationKey} }`.
+"invokeRoute": {"schemaVersion":1,"invokeRouteSecret":{name,key}}, "serviceCredentialTrust": {issuer,audience,keyId,verificationKey},
+"workerIdentity": {issuer,audience,caller,keyId,actorSubject} }`.
 `invokeRouteSecret` must name the invoke Secret and key given to the render command.
 
-The engine accepts worker assertions that live at most 60 seconds, and nothing in this repository signs
-them: the administrator must keep the dispatch Secret refreshed.
+The worker loads its private key from `FWA_WORKER_SIGNING_KEY_FILE` before listening and signs a fresh
+60-second assertion for each engine call. Missing, unreadable or invalid keys prevent startup. Restart
+both hosts to change keys; rotation without restart is unsupported. Match workerIdentity issuer,
+audience, caller and keyId to engine.json workerIdentity; put the matching SPKI public key in its
+verificationKey. Keep this key separate from the facade signing key and the invoke-route credential.
+
+**NON-PRODUCTION LIMIT:** a long-lived signing key held by the worker is for non-production alpha
+use only and must be replaced before any production use. Security qualification remains open.
+This credential path requires a second reviewer and explicit operator approval (Hermes R3) before merge.
+
+Create an Ed25519 key pair outside the checkout using `openssl genpkey -algorithm ED25519`, protecting
+the private output with restrictive permissions (umask 077). Derive its public key with
+`openssl pkey -pubout`. The administrator stores the private output as a Secret using
+`kubectl -n <ns> create secret generic <name> --from-file=<key>=<private-file>` and places only the
+public output and key ID in engine configuration. Never include the private output in manifests,
+environment variables, images or logs. No dispatch Secret needs periodic refreshing.
 
 ## 3. Render (the install check) and apply
 
@@ -53,7 +68,7 @@ pnpm --filter @falcone-workflow/engine run build
 node packages/engine/dist/alpha/render.js --namespace <ns> \
   --engine-image <repo>@sha256:<digest> --worker-image <repo>@sha256:<digest> \
   --runtime-db-secret <name> --migration-db-secret <name> --engine-configmap <name> --worker-configmap <name> \
-  --dispatch-secret <name> --dispatch-secret-key <key> --invoke-secret <name> --invoke-secret-key <key> \
+  --worker-signing-secret <name> --worker-signing-secret-key <key> --invoke-secret <name> --invoke-secret-key <key> \
   --facade-namespace <ns> --facade-pod-name <app.kubernetes.io/name of Falcone's facade> \
   --falcone-namespace <ns> --falcone-pod-name <app.kubernetes.io/name of Falcone's invoke route> --falcone-port <port> \
   --database-cidr <ip/mask> --database-port 5432 > alpha.yaml
@@ -75,8 +90,11 @@ The worker reaches the engine, Falcone's invoke route and DNS only.
 
 Engine `/readyz` answers 200 only after a PostgreSQL round trip as the unprivileged runtime role on a migrated
 schema; `/livez` does not depend on PostgreSQL. Then confirm Falcone's native adapter reaches the engine.
+Confirm the worker is ready and completes a task, then ten minutes later claims and completes another
+without rewriting its signing Secret. Check engine logs for refused worker assertions.
 
 Rollback: send Falcone's cohort back to Temporal first, then `kubectl -n <ns> delete deploy,svc,job,networkpolicy,serviceaccount -l workflow.falcone.io/alpha=true`.
+Delete the worker signing Secret separately. This change adds no database migration.
 Keep or drop the database as the administrator decides.
 
 ## Tests
