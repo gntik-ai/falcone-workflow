@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ClaimedTask, SecretReference, VerifiedScope } from '@falcone-workflow/engine';
 
-export type ReportIdentity = Pick<ClaimedTask, 'tenantId' | 'workspaceId' | 'runId' | 'operationId' | 'fencingToken' | 'expectedRevision'>;
+export type ReportIdentity = Pick<ClaimedTask, 'tenantId' | 'workspaceId' | 'runId' | 'operationId' | 'fencingToken' | 'attemptId' | 'expectedRevision'>;
 export interface Dispatch {
   claim(): Promise<unknown>;
   begin(task: ClaimedTask): Promise<boolean>;
@@ -26,14 +26,14 @@ const text = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 function validReportIdentity(value: unknown, scope: VerifiedScope): value is ReportIdentity {
   return object(value) && text(scope.tenantId) && text(scope.workspaceId) &&
     value.tenantId === scope.tenantId && value.workspaceId === scope.workspaceId &&
-    text(value.runId) && text(value.operationId) &&
+    text(value.runId) && text(value.operationId) && text(value.attemptId) &&
     typeof value.fencingToken === 'string' && /^[1-9][0-9]*$/.test(value.fencingToken) &&
     typeof value.expectedRevision === 'string' && /^[0-9]+$/.test(value.expectedRevision);
 }
 export function validateTask(value: unknown, scope: VerifiedScope): asserts value is ClaimedTask {
   if (!object(value) || value.type !== 'functions.invoke' || !text(scope.tenantId) || !text(scope.workspaceId) ||
     value.tenantId !== scope.tenantId || value.workspaceId !== scope.workspaceId ||
-    !['runId', 'rootRunId', 'operationId'].every(k => text(value[k])) ||
+    !['runId', 'rootRunId', 'operationId', 'attemptId'].every(k => text(value[k])) ||
     typeof value.target !== 'string' || !/^(?:fn_[0-9a-f]{8}-[0-9a-f]{3}|res_[0-9a-z]+)$/.test(value.target) ||
     typeof value.fencingToken !== 'string' || !/^[1-9][0-9]*$/.test(value.fencingToken) ||
     typeof value.expectedRevision !== 'string' || !/^[0-9]+$/.test(value.expectedRevision) ||

@@ -9,6 +9,7 @@ export interface TaskCompletion {
   operationId: string;
   expectedRevision: bigint;
   fencingToken?: string;
+  attemptId?: string;
   result: { status: 'completed'; output: unknown } | { status: 'failed'; error: unknown };
 }
 export interface Occurrence {
@@ -35,6 +36,12 @@ export async function completeTask(pool: pg.Pool, scope: VerifiedScope, completi
       'SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, id])).rows[0]?.state;
     if (occurrence?.lease) {
       const valid = await client.query<{ valid: boolean }>('SELECT $1::timestamptz > clock_timestamp() AS valid', [occurrence.lease.until]);
+      const attempt = await client.query(`SELECT a.id FROM attempts a JOIN tasks t ON
+        (t.tenant_id,t.workspace_id,t.id)=(a.tenant_id,a.workspace_id,a.task_id)
+        WHERE a.tenant_id=$1 AND a.workspace_id=$2 AND t.run_id=$3 AND a.task_id=$4 AND a.id=$5
+        AND a.lease_generation=t.lease_generation AND a.lease_generation::text=$6`,
+        [...key, id, completion.attemptId ?? null, completion.fencingToken ?? null]);
+      if (attempt.rowCount !== 1) return { status: 'stale' };
       if (completion.fencingToken !== occurrence.lease.token || !valid.rows[0]!.valid) return { status: 'stale' };
     } else if (completion.fencingToken !== undefined) return { status: 'stale' };
     if (occurrence && occurrence.status !== 'ready') return { status: 'duplicate' };

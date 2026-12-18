@@ -83,3 +83,16 @@ Post-deployment verification requires an administrator-provided service Secret:
 run the proof flow, verify one function activation and its recorded output, and
 check that the result appears in the run. No live invocation is part of the
 local stub suite.
+
+## Alpha attempt creation
+
+Each claim commits one engine-generated `attemptId` in migration 001's
+forced-RLS attempts table alongside the new lease generation before returning.
+The claim response and begin, completion and failure frames carry `attemptId`
+beside `fencingToken`. Missing or mismatched attempt identity on a leased task
+is denied as stale; reclaim creates a new row and retains the earlier row.
+This is the alpha cut of attempt creation; #180, #192 and #259 remain open.
+Heartbeat renewal, abandoned-prior-attempt marking, bounded batches and fairness,
+retry eligibility, and #180's cluster test mode remain outside this cut.
+No migration is added. #437 can independently resolve task, attempt and fencing
+token from committed rows.

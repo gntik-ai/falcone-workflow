@@ -20,7 +20,7 @@ export function createTaskApi<Context>(pool: pg.Pool, options: ClaimOptions & {
     const b = body as Record<string, unknown>;
     if (typeof b.runId !== 'string' || !b.runId || typeof b.operationId !== 'string' || !b.operationId ||
       typeof b.fencingToken !== 'string' || !/^[1-9][0-9]*$/.test(b.fencingToken)) return { status: 400, body: { reason: 'invalid_request' } };
-    const claim = { runId: b.runId, operationId: b.operationId, fencingToken: b.fencingToken };
+    const claim = { runId: b.runId, operationId: b.operationId, fencingToken: b.fencingToken, attemptId: typeof b.attemptId === 'string' ? b.attemptId : '' };
     if (request.path === '/worker/begin') return { status: 200, body: { accepted: await beginTaskInvoke(pool, scope, claim) } };
     if (typeof b.expectedRevision !== 'string' || !/^[0-9]+$/.test(b.expectedRevision)) return { status: 400, body: { reason: 'invalid_request' } };
     const completion = { ...claim, expectedRevision: BigInt(b.expectedRevision) };
