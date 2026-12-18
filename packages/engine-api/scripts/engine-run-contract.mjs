@@ -78,3 +78,6 @@ assert.deepEqual(legacyStart.fixture.responseSchema.required, ['executionId','wo
 assert.equal(legacyStart.fixture.responseSchema.fields.find(f => f.name === 'version').type, 'number');
 assert.equal(legacyGet.fixture.responseSchema.fields.find(f => f.name === 'version').type, 'string|null');
 for (const name of ['input','result']) assert.equal(legacyGet.fixture.responseSchema.fields.find(f => f.name === name).type, 'null');
+
+// Additional immutable alpha pin; predecessor checks above remain unchanged.
+await import('./engine-run-alpha2-contract.mjs');
