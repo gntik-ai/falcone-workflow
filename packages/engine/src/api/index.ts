@@ -1,4 +1,6 @@
 import type pg from 'pg';
+import { createTaskApi } from '../tasks/api.js';
+import type { ClaimOptions } from '../tasks/index.js';
 import { getDefinition, publishDefinition, type DefinitionScope } from '../definitions/index.js';
 import { getRun, startRun, type StartRunRequest } from '../runs/index.js';
 
@@ -19,8 +21,20 @@ export type ContractValidator = (contract: 'definition' | 'run', schema: string,
 export function createEngineApi<Context>(pool: pg.Pool, options: {
   authenticate(context: Context): Promise<DefinitionScope | undefined>;
   valid: ContractValidator;
+  tasks?: ClaimOptions & {
+    /** Verify signed worker service identities only, scoped to one workspace.
+     * Public API identities must be rejected by this authenticator. */
+    authenticateWorker(context: Context): Promise<DefinitionScope | undefined>;
+  };
 }) {
   return async (request: ApiRequest, context: Context): Promise<ApiResponse> => {
+    if (request.path.startsWith('/worker/')) {
+      if (!options.tasks) return { status: 404, body: { reason: 'not_found' } };
+      return createTaskApi(pool, { ...options.tasks, authenticate: options.tasks.authenticateWorker })(request, context);
+    }
+    // Service identities have no authority over public definition/run routes,
+    // even if the host's public authenticator would also accept them.
+    if (options.tasks && await options.tasks.authenticateWorker(context)) return { status: 401, body: { reason: 'identity_required' } };
     const scope = await options.authenticate(context);
     if (!scope || !options.valid('definition', 'Scope', scope)) return { status: 401, body: { reason: 'identity_required' } };
     if (request.path.includes('?')) return { status: 400, body: { reason: 'invalid_request' } };
@@ -53,6 +67,9 @@ export function createEngineApi<Context>(pool: pg.Pool, options: {
 export function createEngineHttpHandler(pool: pg.Pool, options: {
   authenticate(request: import('node:http').IncomingMessage): Promise<DefinitionScope | undefined>;
   valid: ContractValidator;
+  tasks?: ClaimOptions & {
+    authenticateWorker(request: import('node:http').IncomingMessage): Promise<DefinitionScope | undefined>;
+  };
 }): import('node:http').RequestListener {
   const dispatch = createEngineApi(pool, options);
   return async (request, response) => {

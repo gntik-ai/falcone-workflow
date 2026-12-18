@@ -1,3 +1,4 @@
+import { claimsContract } from '../../test/runs/claims-contract.js';
 import { publicationContract } from '../../test/publication-contract.js';
 import { definitionContract } from '../../test/definitions-contract.js';
 import { completionContract } from '../../test/runs/completion-contract.js';
@@ -84,6 +85,7 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       await transitionContract(pool, {...settings,user:runtime});
       await runContract(pool, {...settings,user:runtime});
       await completionContract(pool, {...settings,user:runtime});
+      await t.test('alpha claims, fencing and ambiguous recovery', () => claimsContract(pool!));
     } finally {
       await pool?.end();
       await admin.query(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`);

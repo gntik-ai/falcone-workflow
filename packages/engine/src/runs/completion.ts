@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import type { TaskLease } from '../tasks/index.js';
 import { transaction, type VerifiedScope } from '../persistence/index.js';
 import { applyTransition } from '../transitions/index.js';
 import type { PlanNode, RunView } from './index.js';
@@ -7,10 +8,12 @@ export interface TaskCompletion {
   runId: string;
   operationId: string;
   expectedRevision: bigint;
+  fencingToken?: string;
   result: { status: 'completed'; output: unknown } | { status: 'failed'; error: unknown };
 }
 export interface Occurrence {
   status: 'ready' | 'done' | 'failed';
+  lease?: TaskLease;
   type?: 'functions.invoke';
   target?: string;
   input: unknown;
@@ -30,6 +33,10 @@ export async function completeTask(pool: pg.Pool, scope: VerifiedScope, completi
     const id = JSON.stringify([completion.runId, completion.operationId]);
     const occurrence = (await client.query<{ state: Occurrence }>(
       'SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, id])).rows[0]?.state;
+    if (occurrence?.lease) {
+      const valid = await client.query<{ valid: boolean }>('SELECT $1::timestamptz > clock_timestamp() AS valid', [occurrence.lease.until]);
+      if (completion.fencingToken !== occurrence.lease.token || !valid.rows[0]!.valid) return { status: 'stale' };
+    } else if (completion.fencingToken !== undefined) return { status: 'stale' };
     if (occurrence && occurrence.status !== 'ready') return { status: 'duplicate' };
     if (BigInt(run.revision) !== completion.expectedRevision) return { status: 'stale' };
     if (!occurrence || run.state.executionStatus === 'terminal') return { status: 'not_ready' };
@@ -51,4 +58,9 @@ export async function completeTask(pool: pg.Pool, scope: VerifiedScope, completi
       [...key, id, JSON.stringify({ ...occurrence, status: result.status === 'completed' ? 'done' : 'failed', result })]);
     return { status: 'committed', revision };
   });
+}
+
+/** Failure shares the same transactional lease and revision checks as completion. */
+export function failTask(pool: pg.Pool, scope: VerifiedScope, completion: Omit<TaskCompletion, 'result'> & { error: unknown }) {
+  return completeTask(pool, scope, { ...completion, result: { status: 'failed', error: completion.error } });
 }
