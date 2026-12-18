@@ -7,7 +7,7 @@ export interface SecretReference { name: string; key: string }
 export interface ClaimedTask extends VerifiedScope {
   runId: string; rootRunId: string; operationId: string; type: 'functions.invoke'; target: string;
   input: unknown; expectedRevision: string; fencingToken: string; attemptId: string; leaseUntil: string;
-  credential: SecretReference; ambiguous: boolean;
+  credential: SecretReference; ambiguous: boolean; authorityReference?: string;
 }
 export interface ClaimIdentity { runId: string; operationId: string; fencingToken: string; attemptId: string }
 export interface TaskLease { token: string; until: string; invokeStarted: boolean }
@@ -46,6 +46,9 @@ export async function claimTask(pool: pg.Pool, scope: VerifiedScope, options: Cl
       [scope.tenantId, scope.workspaceId, row.run_id, JSON.stringify([row.run_id, row.operation_id])])).rows[0];
     if (!current) return null;
     row.state = current.state; row.revision = current.revision;
+    const authority = (await client.query<{ reference: string }>(
+      'SELECT reference FROM execution_authorities WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND revoked_at IS NULL',
+      [scope.tenantId, scope.workspaceId, row.run_id])).rows[0];
     const rootRunId = row.root_id ?? row.run_id;
     const credential = await options.credentialForRun({ ...scope, runId: row.run_id, rootRunId });
     if (!credential || !/^[a-z0-9][a-z0-9.-]{0,252}$/.test(credential.name) || !/^[a-zA-Z0-9._-]+$/.test(credential.key)) throw new Error('Invalid lineage credential reference');
@@ -63,7 +66,8 @@ export async function claimTask(pool: pg.Pool, scope: VerifiedScope, options: Cl
     return { ...scope, runId: row.run_id, rootRunId, operationId: row.operation_id,
       type: 'functions.invoke', target: row.state.target!, input: row.state.input,
       expectedRevision: row.revision, fencingToken: lease.token, attemptId, leaseUntil: until,
-      credential: { name: credential.name, key: credential.key }, ambiguous };
+      credential: { name: credential.name, key: credential.key }, ambiguous,
+      ...(authority ? { authorityReference: authority.reference } : {}) };
   });
 }
 

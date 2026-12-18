@@ -11,3 +11,5 @@ export * from './api/index.js';
 export * from './tasks/index.js';
 export * from './tasks/api.js';
 export { createAlphaIdentityVerifier, createAlphaEngineApi, createAlphaEngineHttpHandler, type AlphaIdentityConfiguration } from './api/identity.js';
+
+export * from './authority/index.js';

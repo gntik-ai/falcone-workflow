@@ -1,5 +1,5 @@
 import { compileDefinition, canonical, type Publication } from '../definitions/index.js';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomBytes } from 'node:crypto';
 import type pg from 'pg';
 import { transaction, type VerifiedScope } from '../persistence/index.js';
 import { applyTransition } from '../transitions/index.js';
@@ -62,6 +62,8 @@ export async function startRun(pool: pg.Pool, scope: VerifiedScope, input: Start
     const state: RunView = { runId, acceptance: 'accepted', executionStatus: 'pending', terminalOutcome: 'none' };
     await client.query('INSERT INTO runs (tenant_id,workspace_id,id,root_id,state,plan_hash,interpreter_version) VALUES ($1,$2,$3,$3,$4,$5,$6)',
       [scope.tenantId, scope.workspaceId, runId, JSON.stringify(state), input.compiledPlanHash, plan.interpreter_version]);
+    await client.query('INSERT INTO execution_authorities (tenant_id,workspace_id,run_id,reference) VALUES ($1,$2,$3,$4)',
+      [scope.tenantId, scope.workspaceId, runId, randomBytes(32).toString('base64url')]);
     await client.query('INSERT INTO start_idempotency (tenant_id,workspace_id,flow_id,key,run_id,request) VALUES ($1,$2,$3,$4,$5,$6)', [...key, runId, request]);
     await applyTransition(client, scope, { runId, expectedRevision: 0n, state,
       events: [{ kind: 'run.started', flowRef: input.flowRef }],
