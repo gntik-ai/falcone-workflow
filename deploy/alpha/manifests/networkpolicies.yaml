@@ -1,0 +1,121 @@
+# NOTICE: NON-PRODUCTION ALPHA. Single replica, no high availability, no dashboards or alerts.
+# For non-production alpha use only. Do not install in a production namespace.
+# Rendered by `render.js`; never apply this template directly. No secret value belongs here.
+# Default deny for every alpha pod, then the minimum each role needs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fw-alpha-default-deny
+  namespace: "@@NAMESPACE@@"
+  labels:
+    app.kubernetes.io/part-of: falcone-workflow-alpha
+    workflow.falcone.io/alpha: "true"
+  annotations:
+    workflow.falcone.io/notice: "NON-PRODUCTION ALPHA: not for production use"
+spec:
+  podSelector:
+    matchLabels:
+      workflow.falcone.io/alpha: "true"
+  policyTypes: [Ingress, Egress]
+---
+# Engine ingress: Falcone's facade, and the alpha worker (its only other peer; it must poll the engine).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fw-alpha-engine-ingress
+  namespace: "@@NAMESPACE@@"
+  labels:
+    app.kubernetes.io/part-of: falcone-workflow-alpha
+    workflow.falcone.io/alpha: "true"
+  annotations:
+    workflow.falcone.io/notice: "NON-PRODUCTION ALPHA: not for production use"
+spec:
+  podSelector:
+    matchLabels: { workflow.falcone.io/role: engine, workflow.falcone.io/alpha: "true" }
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels: { kubernetes.io/metadata.name: "@@FACADE_NAMESPACE@@" }
+      podSelector:
+        matchLabels: { app.kubernetes.io/name: "@@FACADE_POD_NAME@@" }
+    - podSelector:
+        matchLabels: { workflow.falcone.io/role: worker, workflow.falcone.io/alpha: "true" }
+    ports: [{ protocol: TCP, port: 8080 }]
+---
+# Engine egress: PostgreSQL and DNS only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fw-alpha-engine-egress
+  namespace: "@@NAMESPACE@@"
+  labels:
+    app.kubernetes.io/part-of: falcone-workflow-alpha
+    workflow.falcone.io/alpha: "true"
+  annotations:
+    workflow.falcone.io/notice: "NON-PRODUCTION ALPHA: not for production use"
+spec:
+  podSelector:
+    matchLabels: { workflow.falcone.io/role: engine, workflow.falcone.io/alpha: "true" }
+  policyTypes: [Egress]
+  egress:
+  - to: [{ ipBlock: { cidr: "@@DATABASE_CIDR@@" } }]
+    ports: [{ protocol: TCP, port: @@DATABASE_PORT@@ }]
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+---
+# Migration Job egress: PostgreSQL and DNS only; no ingress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fw-alpha-migrate-egress
+  namespace: "@@NAMESPACE@@"
+  labels:
+    app.kubernetes.io/part-of: falcone-workflow-alpha
+    workflow.falcone.io/alpha: "true"
+  annotations:
+    workflow.falcone.io/notice: "NON-PRODUCTION ALPHA: not for production use"
+spec:
+  podSelector:
+    matchLabels: { workflow.falcone.io/role: migrate, workflow.falcone.io/alpha: "true" }
+  policyTypes: [Egress]
+  egress:
+  - to: [{ ipBlock: { cidr: "@@DATABASE_CIDR@@" } }]
+    ports: [{ protocol: TCP, port: @@DATABASE_PORT@@ }]
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+---
+# Worker egress: the engine, Falcone and DNS only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fw-alpha-worker-egress
+  namespace: "@@NAMESPACE@@"
+  labels:
+    app.kubernetes.io/part-of: falcone-workflow-alpha
+    workflow.falcone.io/alpha: "true"
+  annotations:
+    workflow.falcone.io/notice: "NON-PRODUCTION ALPHA: not for production use"
+spec:
+  podSelector:
+    matchLabels: { workflow.falcone.io/role: worker, workflow.falcone.io/alpha: "true" }
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - podSelector:
+        matchLabels: { workflow.falcone.io/role: engine, workflow.falcone.io/alpha: "true" }
+    ports: [{ protocol: TCP, port: 8080 }]
+  - to:
+    - namespaceSelector:
+        matchLabels: { kubernetes.io/metadata.name: "@@FALCONE_NAMESPACE@@" }
+      podSelector:
+        matchLabels: { app.kubernetes.io/name: "@@FALCONE_POD_NAME@@" }
+    ports: [{ protocol: TCP, port: @@FALCONE_PORT@@ }]
+  - to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      podSelector: { matchLabels: { k8s-app: kube-dns } }
+    ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
