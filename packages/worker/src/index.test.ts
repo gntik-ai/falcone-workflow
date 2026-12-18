@@ -8,7 +8,7 @@ import { executeTask, runWorker, type WorkerOptions, requireSignedCredential } f
 import { main } from './main.js';
 
 const scope = { tenantId: 'tenant', workspaceId: 'workspace' };
-function task(): ClaimedTask { return { ...scope, runId: 'run', rootRunId: 'run', operationId: 'one', type: 'functions.invoke', target: 'res_function', input: { x: 21 }, expectedRevision: '1', fencingToken: '1', leaseUntil: new Date(Date.now() + 60_000).toISOString(), credential: { name: 'invoke-service', key: 'token' }, ambiguous: false }; }
+function task(): ClaimedTask { return { ...scope, runId: 'run', rootRunId: 'run', operationId: 'one', type: 'functions.invoke', target: 'res_function', input: { x: 21 }, expectedRevision: '1', fencingToken: '1', attemptId: 'synthetic-attempt', leaseUntil: new Date(Date.now() + 60_000).toISOString(), credential: { name: 'invoke-service', key: 'token' }, ambiguous: false }; }
 // Ephemeral signed fixture, never persisted or printed.
 function signedFixture() {
   const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });

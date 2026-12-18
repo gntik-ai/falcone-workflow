@@ -74,7 +74,10 @@ test('claimed PostgreSQL task invokes Falcone once and commits success or mapped
         const started = await startRun(pool, scope, { flowRef: 'proof', definitionVersion: '1', compiledPlanHash: publication.body.compiledPlanHash, idempotencyKey: outcome });
         if (!('runId' in started.body)) throw new Error('Missing run');
         const before = invokes;
-        await executeTask(await dispatch.claim(), options);
+        const claim = await dispatch.claim();
+        assert.ok(claim && typeof claim === 'object' && 'attemptId' in claim);
+        assert.equal(typeof claim.attemptId, 'string');
+        await executeTask(claim, options);
         assert.equal(invokes, before + 1);
         const run = await getRun(pool, scope, started.body.runId);
         if (!('terminalOutcome' in run.body)) throw new Error('Missing run');

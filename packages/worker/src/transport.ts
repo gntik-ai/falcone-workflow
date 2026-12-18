@@ -36,7 +36,7 @@ export function httpDispatch(endpoint: string, credential: () => Promise<string>
     if (!response.ok) { await response.body?.cancel(); throw new Error('Engine dispatch request refused'); }
     return response.json() as Promise<unknown>;
   }
-  const identity = (task: ReportIdentity) => ({ runId: task.runId, operationId: task.operationId, fencingToken: task.fencingToken, expectedRevision: task.expectedRevision });
+  const identity = (task: ReportIdentity) => ({ runId: task.runId, operationId: task.operationId, fencingToken: task.fencingToken, attemptId: task.attemptId, expectedRevision: task.expectedRevision });
   return {
     claim: () => send('claim', {}),
     async begin(task) { const result = await send('begin', identity(task)); return !!result && typeof result === 'object' && 'accepted' in result && result.accepted === true; },

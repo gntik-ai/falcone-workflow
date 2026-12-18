@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { transaction, type VerifiedScope } from '../persistence/index.js';
 import type { Occurrence } from '../runs/completion.js';
@@ -5,10 +6,10 @@ import type { Occurrence } from '../runs/completion.js';
 export interface SecretReference { name: string; key: string }
 export interface ClaimedTask extends VerifiedScope {
   runId: string; rootRunId: string; operationId: string; type: 'functions.invoke'; target: string;
-  input: unknown; expectedRevision: string; fencingToken: string; leaseUntil: string;
+  input: unknown; expectedRevision: string; fencingToken: string; attemptId: string; leaseUntil: string;
   credential: SecretReference; ambiguous: boolean;
 }
-export interface ClaimIdentity { runId: string; operationId: string; fencingToken: string }
+export interface ClaimIdentity { runId: string; operationId: string; fencingToken: string; attemptId: string }
 export interface TaskLease { token: string; until: string; invokeStarted: boolean }
 export function lookupTaskType(type: string, alpha: boolean) {
   return { type, status: type === 'functions.invoke' && alpha ? 'alpha' as const : 'migration_blocker' as const };
@@ -52,13 +53,16 @@ export async function claimTask(pool: pg.Pool, scope: VerifiedScope, options: Cl
     const lease = (await client.query<{ token: string; until: string }>(`UPDATE tasks SET lease_generation=lease_generation+1
       WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4
       RETURNING lease_generation::text AS token, (clock_timestamp()+$5*interval '1 millisecond')::text AS until`, [...key, ALPHA_LEASE_MS])).rows[0]!;
+    const attemptId = randomUUID();
+    await client.query('INSERT INTO attempts (tenant_id,workspace_id,id,task_id,lease_generation) VALUES ($1,$2,$3,$4,$5)',
+      [scope.tenantId, scope.workspaceId, attemptId, key[3], lease.token]);
     const until = new Date(lease.until).toISOString();
     const ambiguous = row.state.lease?.invokeStarted ?? false;
     await client.query(`UPDATE node_occurrences SET state=jsonb_set(state,'{lease}',$5::jsonb)
       WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4`, [...key, JSON.stringify({ token: lease.token, until, invokeStarted: ambiguous })]);
     return { ...scope, runId: row.run_id, rootRunId, operationId: row.operation_id,
       type: 'functions.invoke', target: row.state.target!, input: row.state.input,
-      expectedRevision: row.revision, fencingToken: lease.token, leaseUntil: until,
+      expectedRevision: row.revision, fencingToken: lease.token, attemptId, leaseUntil: until,
       credential: { name: credential.name, key: credential.key }, ambiguous };
   });
 }
@@ -71,7 +75,11 @@ export async function beginTaskInvoke(pool: pg.Pool, scope: VerifiedScope, claim
     const result = await client.query(`UPDATE node_occurrences SET state=jsonb_set(state,'{lease,invokeStarted}','true')
       WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4 AND state->>'status'='ready'
       AND state->'lease'->>'token'=$5 AND (state->'lease'->>'until')::timestamptz>clock_timestamp()
-      AND state->'lease'->>'invokeStarted'='false'`, [...key, JSON.stringify([claim.runId, claim.operationId]), claim.fencingToken]);
+      AND state->'lease'->>'invokeStarted'='false'
+      AND EXISTS (SELECT 1 FROM attempts a JOIN tasks t ON
+        (t.tenant_id,t.workspace_id,t.id)=(a.tenant_id,a.workspace_id,a.task_id)
+        WHERE a.tenant_id=$1 AND a.workspace_id=$2 AND a.task_id=$4 AND a.id=$6
+        AND a.lease_generation=t.lease_generation AND a.lease_generation::text=$5)`, [...key, JSON.stringify([claim.runId, claim.operationId]), claim.fencingToken, claim.attemptId]);
     return result.rowCount === 1;
   });
 }
