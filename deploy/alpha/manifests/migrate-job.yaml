@@ -1,0 +1,57 @@
+# NOTICE: NON-PRODUCTION ALPHA. Single replica, no high availability, no dashboards or alerts.
+# For non-production alpha use only. Do not install in a production namespace.
+# Rendered by `render.js`; never apply this template directly. No secret value belongs here.
+# Applies the engine migrations with the migration role. Delete a finished Job before re-running.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: fw-alpha-migrate
+  namespace: "@@NAMESPACE@@"
+  labels:
+    app.kubernetes.io/part-of: falcone-workflow-alpha
+    workflow.falcone.io/alpha: "true"
+    app.kubernetes.io/name: fw-alpha-migrate
+  annotations:
+    workflow.falcone.io/notice: "NON-PRODUCTION ALPHA: not for production use"
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: falcone-workflow-alpha
+        workflow.falcone.io/alpha: "true"
+        app.kubernetes.io/name: fw-alpha-migrate
+        workflow.falcone.io/role: migrate
+      annotations:
+        workflow.falcone.io/notice: "NON-PRODUCTION ALPHA: not for production use"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: fw-alpha-migrate
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: migrate
+        image: "@@ENGINE_IMAGE@@"
+        imagePullPolicy: IfNotPresent
+        command: ["node", "dist/alpha/migrate-cli.js"]
+        env:
+        - name: FWA_MIGRATION_URL
+          valueFrom: { secretKeyRef: { name: "@@MIGRATION_DB_SECRET@@", key: url } }
+        - name: FWA_RUNTIME_ROLE
+          valueFrom: { secretKeyRef: { name: "@@RUNTIME_DB_SECRET@@", key: user } }
+        resources:
+          requests: { cpu: 50m, memory: 128Mi }
+          limits: { cpu: 500m, memory: 256Mi }
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          capabilities:
+            drop: ["ALL"]
+          seccompProfile:
+            type: RuntimeDefault

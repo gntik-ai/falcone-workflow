@@ -1,0 +1,114 @@
+# NOTICE: NON-PRODUCTION ALPHA. Single replica, no high availability, no dashboards or alerts.
+# For non-production alpha use only. Do not install in a production namespace.
+# Rendered by `render.js`; never apply this template directly. No secret value belongs here.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fw-alpha-engine
+  namespace: "@@NAMESPACE@@"
+  labels:
+    app.kubernetes.io/part-of: falcone-workflow-alpha
+    workflow.falcone.io/alpha: "true"
+    app.kubernetes.io/name: fw-alpha-engine
+  annotations:
+    workflow.falcone.io/notice: "NON-PRODUCTION ALPHA: not for production use"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fw-alpha-engine
+      workflow.falcone.io/alpha: "true"
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: falcone-workflow-alpha
+        workflow.falcone.io/alpha: "true"
+        app.kubernetes.io/name: fw-alpha-engine
+        workflow.falcone.io/role: engine
+      annotations:
+        workflow.falcone.io/notice: "NON-PRODUCTION ALPHA: not for production use"
+    spec:
+      serviceAccountName: fw-alpha-engine
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: engine
+        image: "@@ENGINE_IMAGE@@"
+        imagePullPolicy: IfNotPresent
+        command: ["node", "dist/alpha/host.js"]
+        env:
+        - { name: FW_ROLE, value: engine }
+        - { name: FW_CONFIG_VERSION, value: "1" }
+        - { name: FW_HEALTH_PORT, value: "8080" }
+        - { name: FW_DB_POOL_MAX, value: "10" }
+        - { name: FW_DB_BUDGET_TOTAL, value: "14" }
+        # Required by the runtime config contract; the alpha engine opens no Kafka connection.
+        - { name: FW_KAFKA_BROKERS, value: "unused-in-alpha.invalid:9092" }
+        - name: FW_DB_RUNTIME_URL
+          valueFrom: { secretKeyRef: { name: "@@RUNTIME_DB_SECRET@@", key: url } }
+        - name: FW_DB_RUNTIME_USER
+          valueFrom: { secretKeyRef: { name: "@@RUNTIME_DB_SECRET@@", key: user } }
+        - { name: FW_DB_RUNTIME_PASSWORD_FILE, value: /var/run/secrets/falcone-workflow/db/password }
+        - { name: FWA_ENGINE_CONFIG_FILE, value: /etc/falcone-workflow/engine.json }
+        ports:
+        - { name: http, containerPort: 8080 }
+        livenessProbe:
+          httpGet: { path: /livez, port: http }
+          periodSeconds: 10
+        readinessProbe:
+          httpGet: { path: /readyz, port: http }
+          periodSeconds: 5
+        resources:
+          requests: { cpu: 100m, memory: 256Mi }
+          limits: { cpu: "1", memory: 512Mi }
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          capabilities:
+            drop: ["ALL"]
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - { name: db-password, mountPath: /var/run/secrets/falcone-workflow/db, readOnly: true }
+        - { name: engine-config, mountPath: /etc/falcone-workflow, readOnly: true }
+        - { name: tmp, mountPath: /tmp }
+      volumes:
+      - name: db-password
+        secret:
+          secretName: "@@RUNTIME_DB_SECRET@@"
+          items: [{ key: password, path: password }]
+          defaultMode: 0440
+      - name: engine-config
+        configMap:
+          name: "@@ENGINE_CONFIGMAP@@"
+          items: [{ key: engine.json, path: engine.json }]
+      - name: tmp
+        emptyDir: { sizeLimit: 16Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fw-alpha-engine
+  namespace: "@@NAMESPACE@@"
+  labels:
+    app.kubernetes.io/part-of: falcone-workflow-alpha
+    workflow.falcone.io/alpha: "true"
+  annotations:
+    workflow.falcone.io/notice: "NON-PRODUCTION ALPHA: not for production use"
+spec:
+  selector:
+    app.kubernetes.io/name: fw-alpha-engine
+    workflow.falcone.io/alpha: "true"
+  ports:
+  - { name: http, port: 8080, targetPort: http }

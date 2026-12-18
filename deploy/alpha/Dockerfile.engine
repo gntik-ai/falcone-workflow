@@ -1,0 +1,25 @@
+# NOTICE: NON-PRODUCTION ALPHA image. Build from the repository root:
+#   docker build -f deploy/alpha/Dockerfile.engine --build-arg NODE_IMAGE=<node:22 image by @sha256 digest> .
+# Prefer deploy/alpha/build.sh, which refuses a base image given by tag.
+# The same image runs the engine (default) and the migration entry point (dist/alpha/migrate-cli.js).
+ARG NODE_IMAGE
+FROM ${NODE_IMAGE} AS build
+WORKDIR /src
+RUN corepack enable
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY packages ./packages
+RUN pnpm install --frozen-lockfile --filter @falcone-workflow/engine...
+RUN pnpm --filter @falcone-workflow/engine run build
+RUN pnpm --filter @falcone-workflow/engine deploy --legacy --prod /out \
+ && rm -rf /out/src /out/test /out/dist/test-build /out/tsconfig*.json
+
+FROM ${NODE_IMAGE}
+ENV NODE_ENV=production
+WORKDIR /app
+COPY --from=build /out/ /app/
+# Immutable contract pins and oracle used to validate every request and response.
+COPY packages/engine-api/contracts/engine-definition-v1 /app/contracts/engine-definition-v1
+COPY packages/engine-api/contracts/engine-run-v1 /app/contracts/engine-run-v1
+USER 10001:10001
+EXPOSE 8080
+CMD ["node", "dist/alpha/host.js"]
