@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { generateKeyPairSync, randomBytes, sign, verify } from 'node:crypto';
-import { runtimePool, publishDefinition, startRun, getRun, createEngineHttpHandler, type ConnectionSettings } from '@falcone-workflow/engine';
-import { executeTask, httpDispatch, type WorkerOptions } from './index.js';
+import { runtimePool, publishDefinition, startRun, getRun, createAlphaEngineBootstrap, startAlphaEngineHost, type ClaimedTask, type ConnectionSettings } from '@falcone-workflow/engine';
+import { executeTask, httpDispatch, createAlphaWorkerBootstrap, startAlphaWorkerHost } from './index.js';
 
 // Reuse the engine's cluster namespace guard and migration owner checks. Resolve
 // from the package entry so emitted test paths do not depend on the source tree.
@@ -17,7 +17,7 @@ const listen = async (server: Server) => {
 };
 const close = async (server: Server) => { server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); };
 
-test('claimed PostgreSQL task invokes Falcone once and commits success or mapped failure over signed HTTP', async () => {
+test('claimed PostgreSQL task invokes Falcone once and commits success or mapped failure over signed HTTP', async t => {
   await withNamespace(clusterApi(), process.env, async () => {
     for (const key of ['PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGDATABASE']) if (!process.env[key]) throw new Error(`Missing database setting ${key}`);
     const settings: ConnectionSettings = { host: process.env.PGHOST!, port: Number(process.env.PGPORT), user: process.env.PGUSER!, password: process.env.PGPASSWORD!, database: process.env.PGDATABASE!, max: 2 };
@@ -37,20 +37,27 @@ test('claimed PostgreSQL task invokes Falcone once and commits success or mapped
       const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
       const payload = Buffer.from(JSON.stringify({ alg: 'RS256' })).toString('base64url') + '.' + Buffer.from(JSON.stringify({ ...scope, exp: Math.floor(Date.now() / 1000) + 60 })).toString('base64url');
       const credential = payload + '.' + sign('RSA-SHA256', Buffer.from(payload), keys.privateKey).toString('base64url');
-      const engine = createServer(createEngineHttpHandler(pool, {
-        async authenticate() { return undefined; },
-        valid: () => true,
-        tasks: { alpha: true, async authenticateWorker(request) {
-          const token = request.headers.authorization?.slice(7);
-          if (!token || token !== credential) return undefined;
-          const parts = token.split('.');
-          if (!verify('RSA-SHA256', Buffer.from(parts.slice(0, 2).join('.')), keys.publicKey, Buffer.from(parts[2]!, 'base64url'))) return undefined;
-          return { ...scope, actorSubject: 'signed-worker' };
-        },
-        async credentialForRun(lineage) { assert.deepEqual({ tenantId: lineage.tenantId, workspaceId: lineage.workspaceId }, scope); return { name: 'invoke-service', key: 'token' }; } },
-      }));
+      const workerKeys = generateKeyPairSync('ed25519');
+      const identity = { issuer: 'installation', audience: 'engine', caller: 'worker', keyId: 'worker-key', verificationKey: workerKeys.publicKey };
+      const dispatchCredential = async (tenantId = scope.tenantId, workspaceId = scope.workspaceId) => {
+        const now = Math.floor(Date.now() / 1000);
+        const data = Buffer.from(JSON.stringify({ alg: 'EdDSA', typ: 'JWT', kid: identity.keyId })).toString('base64url') + '.' +
+          Buffer.from(JSON.stringify({ iss: identity.issuer, aud: identity.audience, sub: identity.caller, tenantId, workspaceId, actorSubject: 'worker', iat: now, nbf: now, exp: now + 60 })).toString('base64url');
+        return data + '.' + sign(null, Buffer.from(data), workerKeys.privateKey).toString('base64url');
+      };
+      const engineOptions = { workerIdentity: identity, facadeIdentity: { ...identity, caller: 'facade' }, workerScope: scope,
+        invokeRouteSecret: { name: 'invoke-service', key: 'token' }, valid: () => true };
+      for (const setting of Object.keys(engineOptions)) {
+        assert.throws(() => createAlphaEngineBootstrap(pool!, { ...engineOptions, [setting]: undefined }), /Invalid engine bootstrap/);
+      }
+      const { validFixtures } = await import(new URL('./config/fixtures.js', engineEntry).href) as typeof import('../../engine/dist/config/fixtures.js');
+      const logs: string[] = [];
+      const runtimeOptions = { env: { ...validFixtures.engine, FW_DB_RUNTIME_USER: runtime, FW_DB_RUNTIME_PASSWORD: password }, listen: false, log: (line: string) => { logs.push(line); } };
+      assert.throws(() => startAlphaEngineHost(pool!, engineOptions, { ...runtimeOptions, env: {} }));
+      const { server: engine } = startAlphaEngineHost(pool, engineOptions, runtimeOptions);
       servers.push(engine);
-      const dispatch = httpDispatch(await listen(engine), async () => credential);
+      const engineOrigin = await listen(engine);
+      const dispatch = httpDispatch(engineOrigin, dispatchCredential);
       let invokes = 0;
       let outcome = 'completed';
       const falcone = createServer(async (req, res) => {
@@ -66,8 +73,28 @@ test('claimed PostgreSQL task invokes Falcone once and commits success or mapped
         } else res.end(JSON.stringify({ activationId: 'act_test', status: 'available', result: { x: 42 } }));
       });
       servers.push(falcone);
-      const options: WorkerOptions = { alpha: true, scope, falconeOrigin: await listen(falcone), dispatch,
-        async resolveCredential(reference, lineage) { assert.deepEqual(reference, { name: 'invoke-service', key: 'token' }); assert.equal(lineage.rootRunId, lineage.runId); return credential; } };
+      const unresponsiveEngine = createServer(() => {});
+      servers.push(unresponsiveEngine);
+      const unresponsiveOrigin = await listen(unresponsiveEngine);
+      let secretReads = 0;
+      const bootstrapOptions = { scope, engineOrigin, falconeOrigin: await listen(falcone),
+        invokeRoute: { schemaVersion: 1, invokeRouteSecret: { name: 'invoke-service', key: 'token' } },
+        dispatchCredential,
+        async readSecret(reference: { name: string; key: string }) {
+          secretReads++; assert.deepEqual(reference, { name: 'invoke-service', key: 'token' }); return credential;
+        },
+        async verifyServiceCredential(token: string) {
+          const parts = token.split('.');
+          return verify('RSA-SHA256', Buffer.from(parts.slice(0, 2).join('.')), keys.publicKey, Buffer.from(parts[2]!, 'base64url'));
+        },
+      };
+      for (const setting of Object.keys(bootstrapOptions)) {
+        assert.throws(() => createAlphaWorkerBootstrap({ ...bootstrapOptions, [setting]: undefined }));
+      }
+      const stopped = new AbortController(); stopped.abort();
+      await startAlphaWorkerHost(bootstrapOptions, stopped.signal);
+      assert.equal(secretReads, 0);
+      const options = createAlphaWorkerBootstrap(bootstrapOptions);
       const publication = await publishDefinition(pool, { ...scope, actorSubject: 'test' }, { flowRef: 'proof', definitionVersion: '1', definition: { apiVersion: 'v1.0', sequence: [{ id: 'invoke', type: 'functions.invoke', target: 'res_function', input: { kind: 'literal', value: { x: 21 } } }] } });
       if (!('compiledPlanHash' in publication.body)) throw new Error('Missing publication');
       for (outcome of ['completed', 'failed']) {
@@ -77,7 +104,42 @@ test('claimed PostgreSQL task invokes Falcone once and commits success or mapped
         const claim = await dispatch.claim();
         assert.ok(claim && typeof claim === 'object' && 'attemptId' in claim);
         assert.equal(typeof claim.attemptId, 'string');
+        const claimed = claim as ClaimedTask;
+        // Each rejection goes through the concrete resolver and (where applicable)
+        // the real PostgreSQL authority adapter, without terminalizing the good claim.
+        const denials: [string, ClaimedTask, typeof bootstrapOptions][] = [
+          ['foreign tenant', claimed, { ...bootstrapOptions, dispatchCredential: () => dispatchCredential('foreign') }],
+          ['foreign workspace', claimed, { ...bootstrapOptions, dispatchCredential: () => dispatchCredential(scope.tenantId, 'foreign') }],
+          ['other run', { ...claimed, runId: 'other', rootRunId: 'other' }, bootstrapOptions],
+          ['other task', { ...claimed, operationId: 'other' }, bootstrapOptions],
+          ['other attempt', { ...claimed, attemptId: randomBytes(16).toString('hex') }, bootstrapOptions],
+          ['stale fence', { ...claimed, fencingToken: '999' }, bootstrapOptions],
+          ['missing reference', (({ authorityReference: _reference, ...rest }) => rest)(claimed), bootstrapOptions],
+          ['engine denial', { ...claimed, authorityReference: 'unknown' }, bootstrapOptions],
+          ['engine timeout', claimed, { ...bootstrapOptions, engineOrigin: unresponsiveOrigin }],
+          ['engine unreachable', claimed, { ...bootstrapOptions, engineOrigin: 'http://127.0.0.1:1' }],
+          ['missing Secret', claimed, { ...bootstrapOptions, async readSecret() { throw new Error(credential); } }],
+          ['service verification denial', claimed, { ...bootstrapOptions, async verifyServiceCredential() { return false; } }],
+          ['reference override', { ...claimed, credential: { name: 'foreign', key: 'token' } }, bootstrapOptions],
+        ];
+        for (const [name, deniedClaim, settings] of denials) {
+          await t.test(`${outcome}: ${name}`, async () => {
+            const errors: unknown[] = [];
+            let reads = 0;
+            const deniedOptions = createAlphaWorkerBootstrap({ ...settings, timeoutMs: name === 'engine timeout' ? 100 : 5000,
+              async readSecret(reference) { reads++; return settings.readSecret(reference); },
+            });
+            deniedOptions.dispatch.fail = async (_task, error) => { errors.push(error); };
+            await executeTask(deniedClaim, deniedOptions);
+            assert.deepEqual(errors, [{ code: 'AUTHORIZATION_FAILED', reason: 'Execution authorization failed' }], name);
+            assert.equal(JSON.stringify(errors).includes(credential), false);
+            assert.equal(invokes, before, name);
+            assert.equal(reads, ['missing Secret', 'service verification denial'].includes(name) ? 1 : 0, name);
+          });
+        }
+        const readsBefore: number = secretReads;
         await executeTask(claim, options);
+        assert.equal(secretReads, readsBefore + 1);
         assert.equal(invokes, before + 1);
         const run = await getRun(pool, scope, started.body.runId);
         if (!('terminalOutcome' in run.body)) throw new Error('Missing run');
@@ -86,6 +148,17 @@ test('claimed PostgreSQL task invokes Falcone once and commits success or mapped
         else assert.deepEqual(run.body.error, { code: 'FUNCTION_ERROR', reason: 'Function execution failed' });
       }
       assert.equal(await dispatch.claim(), null);
+      assert.equal(logs.join('').includes(credential), false);
+      // Scan every persisted application row as the database owner; do not print it.
+      const ownerPool = runtimePool({ ...settings, database, user: owner, password });
+      try {
+        const tables = await ownerPool.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname='public'");
+        for (const { tablename } of tables.rows) {
+          assert.match(tablename, /^[a-z_]+$/);
+          const rows = await ownerPool.query(`SELECT row_to_json(t) AS row FROM "${tablename}" t`);
+          assert.equal(JSON.stringify(rows.rows).includes(credential), false, 'credential absent from persisted rows');
+        }
+      } finally { await ownerPool.end(); }
     } finally {
       await Promise.allSettled(servers.map(close));
       await pool?.end();

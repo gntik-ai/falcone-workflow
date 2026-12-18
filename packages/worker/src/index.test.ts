@@ -8,7 +8,7 @@ import { executeTask, runWorker, type WorkerOptions, requireSignedCredential } f
 import { main } from './main.js';
 
 const scope = { tenantId: 'tenant', workspaceId: 'workspace' };
-function task(): ClaimedTask { return { ...scope, runId: 'run', rootRunId: 'run', operationId: 'one', type: 'functions.invoke', target: 'res_function', input: { x: 21 }, expectedRevision: '1', fencingToken: '1', attemptId: 'synthetic-attempt', leaseUntil: new Date(Date.now() + 60_000).toISOString(), credential: { name: 'invoke-service', key: 'token' }, ambiguous: false }; }
+function task(): ClaimedTask { return { ...scope, runId: 'run', rootRunId: 'run', operationId: 'one', type: 'functions.invoke', target: 'res_function', input: { x: 21 }, expectedRevision: '1', fencingToken: '1', attemptId: 'synthetic-attempt', leaseUntil: new Date(Date.now() + 60_000).toISOString(), credential: { name: 'invoke-service', key: 'token' }, authorityReference: 'synthetic-authority', ambiguous: false }; }
 // Ephemeral signed fixture, never persisted or printed.
 function signedFixture() {
   const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -27,7 +27,7 @@ function options(url = 'http://127.0.0.1:1') {
     },
   }; return { config, calls };
 }
-for (const outcome of ['completed', 'failed', 'http404', 'http500', 'disconnect', 'accepted', 'bad-result']) {
+for (const outcome of ['completed', 'failed', 'http404', 'http500', 'disconnect', 'accepted', 'bad-result', 'credential-echo']) {
   test(`Falcone stub: ${outcome}`, async () => {
     let invokes = 0, reads = 0; const requests: { path: string; body: unknown; auth: boolean; key: unknown }[] = [];
     const server = createServer(async (req, res) => {
@@ -40,10 +40,10 @@ for (const outcome of ['completed', 'failed', 'http404', 'http500', 'disconnect'
         if (outcome === 'disconnect') { req.socket.destroy(); return; }
         if (outcome.startsWith('http')) { res.statusCode = Number(outcome.slice(4)); res.end('{}'); return; }
         res.statusCode = 202;
-        res.end(JSON.stringify({ invocationId: 'act_test', resourceId: 'res_function', status: outcome === 'bad-result' ? 'completed' : outcome }));
+        res.end(JSON.stringify({ invocationId: 'act_test', resourceId: 'res_function', status: ['bad-result', 'credential-echo'].includes(outcome) ? 'completed' : outcome }));
       } else {
         reads++;
-        res.end(JSON.stringify(outcome === 'bad-result' ? {} : { activationId: 'act_test', status: 'available', result: { x: 42 } }));
+        res.end(JSON.stringify(outcome === 'bad-result' ? {} : { activationId: 'act_test', status: 'available', result: outcome === 'credential-echo' ? req.headers.authorization?.slice(7) : { x: 42 } }));
       }
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -60,7 +60,7 @@ for (const outcome of ['completed', 'failed', 'http404', 'http500', 'disconnect'
       } else {
         const last = calls.at(-1) as [string, { code: string }];
         assert.equal(last[0], 'fail');
-        assert.equal(last[1].code, outcome === 'failed' ? 'FUNCTION_ERROR' : outcome === 'http404' ? 'FUNCTION_NOT_FOUND' : 'AMBIGUOUS_INVOKE');
+        assert.equal(last[1].code, outcome === 'failed' ? 'FUNCTION_ERROR' : outcome === 'http404' ? 'FUNCTION_NOT_FOUND' : outcome === 'credential-echo' ? 'FUNCTION_INVOKE_REJECTED' : 'AMBIGUOUS_INVOKE');
       }
     } finally { server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
   });
@@ -69,7 +69,7 @@ test('invalid or cross-scope tasks refuse before any I/O', async () => {
   for (const change of [{ type: 'http.request' }, { tenantId: 'another' }, { workspaceId: 'another' }, { credential: null }, { target: '' }, { fencingToken: '0' }, { leaseUntil: 'invalid' }, { input: [] }]) {
     const { config, calls } = options();
     if ('tenantId' in change || 'workspaceId' in change || 'fencingToken' in change) {
-      await assert.rejects(executeTask({ ...task(), ...change }, config), /Invalid or unauthorized/);
+      await assert.rejects(executeTask({ ...task(), ...change }, config), /Execution authorization failed/);
       assert.deepEqual(calls, []);
     } else {
       await executeTask({ ...task(), ...change }, config);
@@ -99,7 +99,7 @@ test('missing or unsigned credentials fail closed', async () => {
     assert.throws(() => requireSignedCredential(credential));
     const { config, calls } = options(); config.resolveCredential = async () => credential;
     await executeTask(task(), config);
-    assert.deepEqual(calls, [['fail', { code: 'CREDENTIAL_UNAVAILABLE', reason: 'Lineage credential could not be resolved' }]]);
+    assert.deepEqual(calls, [['fail', { code: 'AUTHORIZATION_FAILED', reason: 'Execution authorization failed' }]]);
   }
 });
 test('poll loop executes a claimed task and stops on shutdown', async () => {
@@ -148,4 +148,26 @@ test('claim transport errors back off and polling resumes', async () => {
   await runWorker(config, controller.signal);
   assert.equal(claims, 2);
   assert.ok(Date.now() - started >= 900);
+});
+
+test('resolver identity comes exclusively from the claimed record', async () => {
+  const { config } = options();
+  const claimed = { ...task(), authorityReference: 'committed-reference', input: {
+    tenantId: 'foreign', runId: 'foreign', operationId: 'foreign', attemptId: 'foreign',
+    fencingToken: '999', authorityReference: 'foreign', credential: { name: 'foreign', key: 'foreign' },
+  } };
+  let seen: unknown;
+  config.resolveCredential = async (reference, lineage) => {
+    seen = { reference, lineage };
+    throw new Error('denied');
+  };
+  await executeTask(claimed, config);
+  assert.deepEqual(seen, { reference: claimed.credential, lineage: { ...scope,
+    runId: claimed.runId, rootRunId: claimed.rootRunId, operationId: claimed.operationId,
+    attemptId: claimed.attemptId, fencingToken: claimed.fencingToken,
+    authorityReference: claimed.authorityReference } });
+});
+
+test('enabled standalone host refuses an absent bootstrap module', async () => {
+  await assert.rejects(main({ FW_ALPHA_FUNCTIONS_INVOKE: 'true' }), /Approved worker bootstrap module required/);
 });

@@ -20,7 +20,7 @@ test('installation config snapshots exactly one reference for the existing resol
     throw new Error('Synthetic provider unavailable');
   };
   await assert.rejects(provider(config.invokeRouteSecret, {
-    tenantId: 'tenant', workspaceId: 'workspace', runId: 'committed-run', rootRunId: 'committed-run',
+    tenantId: 'tenant', workspaceId: 'workspace', runId: 'committed-run', rootRunId: 'committed-run', operationId: 'task', attemptId: 'attempt', fencingToken: '1', authorityReference: 'authority',
   }), /Synthetic provider unavailable/);
   assert.equal(calls, 1);
 });
