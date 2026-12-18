@@ -38,3 +38,60 @@ packages/engine-api/test/fixtures/engine-run-v1/runs-index.ts.txt; the pin check
 checks that snapshot against the unchanged manifest rather than freezing the
 live engine implementation. Schemas, fixtures and other contract pins still
 resolve directly to their original paths.
+
+Alpha signed identity bootstrap (#434)
+-------------------------------------
+
+`@falcone-workflow/engine` exports `createAlphaEngineHttpHandler(pool, options)`
+and `createAlphaEngineApi(pool, options)` plus `createAlphaIdentityVerifier` and
+`AlphaIdentityConfiguration`. Use the HTTP handler as `startRuntime`'s `engineApi`.
+The host terminates TLS and supplies the existing immutable contract validator as
+`options.valid`. `options.identity` contains exactly `issuer`, `audience`, `caller`,
+`keyId` (nonempty strings), and `verificationKey` (an Ed25519 public KeyObject or
+SPKI PUBLIC KEY PEM). Configuration is captured at construction; absent or invalid
+configuration leaves admission closed with 401. No external authentication module
+is needed for these four public alpha routes. Worker routes are denied here and
+require their separate approved bootstrap. No operation grants are inferred beyond
+the facade's authenticated start/read/publication authority under the existing
+contracts; publication validation, immutable versions and scoped SQL remain intact.
+
+The runtime verifies exactly one raw Authorization Bearer compact JWS according to
+#431's identity.json, refusing duplicate decoded names, extra claims/headers,
+noncanonical base64url and incorrect timing/signature/scope. It returns only signed
+tenantId/workspaceId/actorSubject context. Top-level body scope and common forwarded
+identity carriers are rejected; other headers cannot establish identity. Nested
+workflow data remains data. The generic injectable API remains for existing trusted
+internal consumers/tests; alpha installation must use the concrete signed bootstrap.
+Never log or persist the Authorization header. TLS and redacted host access logs
+are host responsibilities. No signer, private key or key discovery exists in runtime.
+
+Exact prerequisite pin: #431 / PR #432 commit
+c39d35c6a5798e999d44ee5cda4dff96b7a028f5,
+`packages/engine-api/contracts/engine-run-v1-alpha2/manifest.json` SHA256
+248173577dafc4cdaeb2d8dd14908b264bca6231fc18bc65f943a16b400900eb;
+identity.json SHA256
+e1d85082c2852c7b158cb7bb83ff3d7130c9b077a9318916698377f29ac99dac.
+All immutable artifacts remain unchanged. Root typecheck/test discover the runtime
+adapter tests; keys and signer are generated only in memory in the test source,
+which is excluded from the runtime build.
+
+#420 inspection: its issue and comments, local checkout/refs/stashes and matching
+remote branches were inspected; no saved installation implementation was available.
+The interface follows the existing exported HTTP handler and startRuntime mounting
+contract. #420 must verify consumption of this export when its saved work becomes
+available. Installation, lineage credentials and facade signing are separate work;
+this narrow alpha adapter does not complete or replace all #198 criteria. Merge
+this prerequisite before the lineage adapter and #420 adoption. Independent security
+review and explicit administrator approval remain required before adoption. Record
+the eventual merged revision and actual test output in the consumer review; neither
+merge nor staging qualification is established by local tests. No deployment occurs.
+
+Implementation validation (2026-12-18, pre-merge): root `pnpm run typecheck`
+exited 0; root `pnpm run test` exited 0. Engine output: 177 passed, 0 failed,
+0 skipped, including five runtime identity tests and the PostgreSQL/RLS,
+publication/start/get/claims suites. Worker output: 18 passed, 0 failed, 0 skipped.
+The shared-namespace test harness used its run-owned objects and cleanup; this is
+regression evidence, not an installed alpha or staging qualification. An earlier
+run exposed a corrected test-clock assumption and a transient PostgreSQL cleanup
+connection termination; the final full run passed. The merged revision and actual
+lineage/#420 consumer adoption must be recorded after those actions occur.

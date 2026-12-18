@@ -71,7 +71,11 @@ export function createEngineHttpHandler(pool: pg.Pool, options: {
     authenticateWorker(request: import('node:http').IncomingMessage): Promise<DefinitionScope | undefined>;
   };
 }): import('node:http').RequestListener {
-  const dispatch = createEngineApi(pool, options);
+  return createHttpTransport(createEngineApi(pool, options));
+}
+
+/** Shared JSON transport; identity is established by the supplied dispatcher. */
+export function createHttpTransport(dispatch: (request: ApiRequest, context: import('node:http').IncomingMessage) => Promise<ApiResponse>): import('node:http').RequestListener {
   return async (request, response) => {
     response.setHeader('content-type', 'application/json');
     const send = (result: ApiResponse) => { response.statusCode = result.status; response.end(JSON.stringify(result.body)); };
@@ -96,7 +100,7 @@ export function createEngineHttpHandler(pool: pg.Pool, options: {
 }
 
 /** JSON.parse establishes grammar; the token walk rejects duplicate decoded keys. */
-function parseJson(source: string): unknown {
+export function parseJson(source: string): unknown {
   const result: unknown = JSON.parse(source);
   const stack: (Set<string> | null)[] = [];
   const tokens = [...source.matchAll(/"(?:\\.|[^"\\])*"|[{}\[\]:,]/g)].map(m => m[0]);
