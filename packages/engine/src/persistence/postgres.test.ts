@@ -1,3 +1,4 @@
+import { authorityContract } from '../../test/runs/authority-contract.js';
 import { claimsContract } from '../../test/runs/claims-contract.js';
 import { publicationContract } from '../../test/publication-contract.js';
 import { definitionContract } from '../../test/definitions-contract.js';
@@ -30,7 +31,7 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       await admin.query(`CREATE ROLE ${runtime} LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
       await admin.query(`CREATE DATABASE ${db} OWNER ${owner}`);
       const settings = {...adminSettings,database:db,user:owner,password};
-      assert.equal(await migrate(settings,runtime),4);
+      assert.equal(await migrate(settings,runtime),5);
       assert.equal(await migrate(settings,runtime),0);
       await assert.rejects(migrate({...settings,user:runtime},runtime),/must differ/);
       pool = new pg.Pool({...settings,user:runtime});
@@ -85,6 +86,7 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       await transitionContract(pool, {...settings,user:runtime});
       await runContract(pool, {...settings,user:runtime});
       await completionContract(pool, {...settings,user:runtime});
+      await t.test('execution authority commit and lease gate', () => authorityContract(pool!));
       await t.test('alpha claims, fencing and ambiguous recovery', () => claimsContract(pool!));
     } finally {
       await pool?.end();

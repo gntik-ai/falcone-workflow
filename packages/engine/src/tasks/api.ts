@@ -1,3 +1,4 @@
+import { resolveExecutionAuthority } from '../authority/index.js';
 import type pg from 'pg';
 import type { VerifiedScope } from '../persistence/index.js';
 import { completeTask, failTask } from '../runs/completion.js';
@@ -10,6 +11,18 @@ export function createTaskApi<Context>(pool: pg.Pool, options: ClaimOptions & {
   authenticate(context: Context): Promise<VerifiedScope | undefined>;
 }) {
   return async (request: ApiRequest, context: Context): Promise<ApiResponse> => {
+    const resolving = request.method === 'POST' && request.path === '/worker/resolve-authority';
+    if (resolving) {
+      let scope: VerifiedScope | undefined;
+      try { scope = await options.authenticate(context); } catch { /* Deny without identity details. */ }
+      const b = request.body as Record<string, unknown> | undefined;
+      const field = (name: string) => b && typeof b[name] === 'string' ? b[name] as string : '';
+      const body = await resolveExecutionAuthority(pool, options.alpha ? scope : undefined, {
+        runId: field('runId'), operationId: field('operationId'), attemptId: field('attemptId'),
+        fencingToken: field('fencingToken'), reference: field('reference'),
+      });
+      return { status: body.status === 'resolved' ? 200 : 403, body };
+    }
     const scope = await options.authenticate(context);
     if (!scope?.tenantId || !scope.workspaceId) return { status: 401, body: { reason: 'identity_required' } };
     if (!options.alpha) return { status: 409, body: { reason: 'migration_blocker' } };
