@@ -135,3 +135,4 @@ export async function runWorker(options: WorkerOptions, signal: AbortSignal): Pr
   }
 }
 export * from './transport.js';
+export * from './config.js';

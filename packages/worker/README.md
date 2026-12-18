@@ -96,3 +96,85 @@ Heartbeat renewal, abandoned-prior-attempt marking, bounded batches and fairness
 retry eligibility, and #180's cluster test mode remain outside this cut.
 No migration is added. #437 can independently resolve task, attempt and fencing
 token from committed rows.
+
+## Proposed invoke-route installation contract v1 (#442)
+
+**Administrator acceptance: outstanding.** This additive contract is a proposal,
+not yet the accepted missing installation input for #421. Second security review
+and explicit administrator acceptance of this schema and producer/consumer boundary
+are required before adoption. No change to `main`, invocation or credential
+resolution is made here; #438 owns actual bootstrap and authority integration.
+
+The schema is `contracts/alpha-invoke-route-v1/schema.json`; the package exports
+`AlphaInvokeRouteConfig`, `ALPHA_INVOKE_ROUTE_CONFIG_VERSION` (1) and
+`loadAlphaInvokeRouteConfig(unknown)`. The sole non-secret input has this shape
+(the names below are synthetic references, never credential values):
+
+```json
+{
+  "schemaVersion": 1,
+  "invokeRouteSecret": { "name": "synthetic-invoke", "key": "credential" }
+}
+```
+
+Exactly one Kubernetes Secret name and data key are required. No namespace,
+credential value, token, file path, list, alternate reference or default belongs
+in this object. Names use lowercase DNS subdomain syntax up to 253 characters;
+keys use ASCII letters, digits, dot, underscore and hyphen, 1–253 characters.
+Unknown fields, missing fields, arrays, unsupported versions and empty or malformed
+references fail with one fixed redacted diagnostic. The loader snapshots and
+freezes the validated result and never calls a provider. The object is the input
+boundary, not a JSON text parser: any producer decoding serialized configuration
+must reject duplicate member names before constructing it (ordinary JSON.parse
+silently discards duplicates and is insufficient for that boundary).
+
+Producer (#420): the administrator supplies/configures the actual Secret only in
+the console and supplies its non-secret name/key in reviewed installation settings.
+The trusted, absolute `FW_WORKER_BOOTSTRAP_MODULE` deployment module receives that
+object from those settings, separately from workflow/task data. Its `configure()`
+implementation must validate it with `loadAlphaInvokeRouteConfig` before polling,
+credential reads or Falcone I/O; absence/invalidity stops startup. Do not select
+settings, module paths or projected paths from workflow input. Secret projection
+and an approved path binding remain administrator-owned installation work. This
+input is distinct from the worker dispatch credential and #434 facade verification
+configuration; it grants neither engine authentication nor run authority.
+
+Consumer (#438): capture the validated `config.invokeRouteSecret` in the trusted
+bootstrap closure. On every task, use #437's authenticated
+`POST /worker/resolve-authority` with the committed `authorityReference`, `runId`,
+`operationId`, `attemptId` and `fencingToken`; tenant/workspace come from verified
+worker identity. Require `status: resolved` and the matching committed binding
+before invoking the existing `WorkerOptions.resolveCredential(reference, lineage)`
+interface with the captured installation reference. Only authoritative lineage may
+supply the resolver's tenant/workspace/run/root-run context. A task's `credential`
+field, nested `input`, or any workflow-supplied reference cannot select or override
+this installation reference or supply authority. Refuse mismatched claim references;
+never fall back on denied/missing authority, missing configuration or provider error.
+Use the existing `secretCredentialResolver({ bindings, verify })` and one approved
+projection binding, with its required signature/expiry/policy verification; do not
+introduce a credential service. Keep provider diagnostics and values out of state,
+history and logs. Actual resolution, invocation and bootstrap wiring belong to #438.
+The synthetic config tests exercise an inert provider of that existing interface,
+without reading any credential or contacting a service.
+
+**NON-PRODUCTION LIMIT:** one installation-wide service credential is presented to
+Falcone's invoke route. #437's binding is the per-task gate; Falcone does not enforce
+per-task authority. This must be closed before production (Falcone #1533/client
+#275 and full #209). This contract supplies no signer, unsigned mode or permission.
+
+Acceptance, actual Secret provisioning, #438 adoption and the successful staging
+invocation proof (Falcone #2166) are explicitly outstanding. #420 remains
+administrator-started after #438 merges. After reviewed publication, record the
+actual merged revision, these schema/documentation paths and root test results in
+#438's review, verify consumption of this exact boundary, then reopen/resume #438
+if its prerequisite has been accepted and its saved run is available. Local tests
+establish contract behavior only, not administrator acceptance or staging proof.
+Before consumption, revert this additive unused contract through review; after
+consumption preserve v1 compatibility and fix forward. Missing configuration must
+continue to deny invocation. Never remove Secrets, permissions or committed state.
+
+Pre-merge validation (2026-12-18): root `pnpm run typecheck` and `pnpm run test`
+passed. Worker tests: 21 passed, zero failed/skipped, including three configuration
+contract tests and all existing worker regressions. Documentation regeneration and
+`git diff --check` passed. The merged revision is unavailable before publication;
+record it on adoption rather than substituting the current branch revision.
