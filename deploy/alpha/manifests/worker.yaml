@@ -50,7 +50,7 @@ spec:
         - { name: FW_ALPHA_FUNCTIONS_INVOKE, value: "true" }
         - { name: FW_HEALTH_PORT, value: "8081" }
         - { name: FWA_WORKER_CONFIG_FILE, value: /etc/falcone-workflow/worker.json }
-        - { name: FWA_DISPATCH_CREDENTIAL_FILE, value: /var/run/secrets/falcone-workflow/dispatch/credential }
+        - { name: FWA_WORKER_SIGNING_KEY_FILE, value: /var/run/secrets/falcone-workflow/worker-signing/key.pem }
         - { name: FWA_INVOKE_SECRET_FILE, value: /var/run/secrets/falcone-workflow/invoke/credential }
         ports:
         - { name: health, containerPort: 8081 }
@@ -73,17 +73,17 @@ spec:
             type: RuntimeDefault
         volumeMounts:
         - { name: worker-config, mountPath: /etc/falcone-workflow, readOnly: true }
-        - { name: dispatch, mountPath: /var/run/secrets/falcone-workflow/dispatch, readOnly: true }
+        - { name: worker-signing, mountPath: /var/run/secrets/falcone-workflow/worker-signing, readOnly: true }
         - { name: invoke, mountPath: /var/run/secrets/falcone-workflow/invoke, readOnly: true }
       volumes:
       - name: worker-config
         configMap:
           name: "@@WORKER_CONFIGMAP@@"
           items: [{ key: worker.json, path: worker.json }]
-      - name: dispatch
+      - name: worker-signing
         secret:
-          secretName: "@@DISPATCH_SECRET@@"
-          items: [{ key: "@@DISPATCH_SECRET_KEY@@", path: credential }]
+          secretName: "@@WORKER_SIGNING_SECRET@@"
+          items: [{ key: "@@WORKER_SIGNING_SECRET_KEY@@", path: key.pem }]
           defaultMode: 0440
       - name: invoke
         secret:

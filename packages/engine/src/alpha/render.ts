@@ -16,7 +16,7 @@ export const VALUE_FLAGS = {
   namespace: 'NAMESPACE', engineImage: 'ENGINE_IMAGE', workerImage: 'WORKER_IMAGE',
   runtimeDbSecret: 'RUNTIME_DB_SECRET', migrationDbSecret: 'MIGRATION_DB_SECRET',
   engineConfigmap: 'ENGINE_CONFIGMAP', workerConfigmap: 'WORKER_CONFIGMAP',
-  dispatchSecret: 'DISPATCH_SECRET', dispatchSecretKey: 'DISPATCH_SECRET_KEY',
+  workerSigningSecret: 'WORKER_SIGNING_SECRET', workerSigningSecretKey: 'WORKER_SIGNING_SECRET_KEY',
   invokeSecret: 'INVOKE_SECRET', invokeSecretKey: 'INVOKE_SECRET_KEY',
   facadeNamespace: 'FACADE_NAMESPACE', facadePodName: 'FACADE_POD_NAME',
   falconeNamespace: 'FALCONE_NAMESPACE', falconePodName: 'FALCONE_POD_NAME', falconePort: 'FALCONE_PORT',
@@ -46,9 +46,9 @@ function validateValues(values: RenderValues): Record<string, string> {
   if (isOffLimitsNamespace(ns)) throw new RenderError('namespace is off limits for this project');
   for (const flag of ['engineImage', 'workerImage'] as const)
     if (!digestImage.test(values[flag]!)) throw new RenderError(`${flag} must be an image reference by sha256 digest, never a tag`);
-  for (const flag of ['runtimeDbSecret', 'migrationDbSecret', 'engineConfigmap', 'workerConfigmap', 'dispatchSecret', 'invokeSecret'] as const)
+  for (const flag of ['runtimeDbSecret', 'migrationDbSecret', 'engineConfigmap', 'workerConfigmap', 'workerSigningSecret', 'invokeSecret'] as const)
     if (!dnsName.test(values[flag]!)) throw new RenderError(`${flag} is not a valid object name`);
-  for (const flag of ['dispatchSecretKey', 'invokeSecretKey'] as const)
+  for (const flag of ['workerSigningSecretKey', 'invokeSecretKey'] as const)
     if (!keyName.test(values[flag]!)) throw new RenderError(`${flag} is not a valid key`);
   for (const flag of ['facadeNamespace', 'falconeNamespace'] as const)
     if (!dnsLabel.test(values[flag]!)) throw new RenderError(`${flag} is not a valid namespace name`);
@@ -68,6 +68,9 @@ const podSpecs = (o: Obj): Obj[] => o.kind === 'Pod' ? [o.spec] : o.spec?.templa
 export function checkObjects(objects: readonly Obj[], namespace: string): void {
   if (!objects.length) throw new RenderError('no objects rendered');
   for (const o of objects) {
+    const serialized = JSON.stringify(o);
+    if (/-----BEGIN [A-Z ]*PRIVATE KEY-----|[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/.test(serialized))
+      throw new RenderError('manifest must not carry key material or assertions');
     const id = `${o.kind}/${o.metadata?.name}`;
     if (o.metadata?.namespace !== namespace) throw new RenderError(`${id}: namespace must be ${namespace}`);
     if (o.kind === 'Secret') throw new RenderError(`${id}: the manifest set must not carry a Secret`);

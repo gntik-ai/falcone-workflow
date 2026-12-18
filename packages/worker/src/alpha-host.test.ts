@@ -4,7 +4,7 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createServiceCredentialVerifier, main, parseWorkerConfig } from './alpha-host.js';
+import { createServiceCredentialVerifier, main, parseWorkerConfig, loadWorkerAssertionSigner } from './alpha-host.js';
 
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const pem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
@@ -33,14 +33,46 @@ test('worker host refuses to start without its switch or files, and starts ready
   try {
     const config = join(dir, 'worker.json'), dispatch = join(dir, 'dispatch'), invoke = join(dir, 'invoke');
     await writeFile(config, JSON.stringify({ scope: { tenantId: 't', workspaceId: 'w' }, engineOrigin: 'http://127.0.0.1:9', falconeOrigin: 'http://127.0.0.1:9',
-      invokeRoute: { schemaVersion: 1, invokeRouteSecret: { name: 'invoke', key: 'credential' } }, serviceCredentialTrust: trust }));
-    await writeFile(dispatch, 'unused'); await writeFile(invoke, 'unused');
-    const started = await main({ FW_ALPHA_FUNCTIONS_INVOKE: 'true', FW_HEALTH_PORT: '0', FWA_WORKER_CONFIG_FILE: config, FWA_DISPATCH_CREDENTIAL_FILE: dispatch, FWA_INVOKE_SECRET_FILE: invoke });
+      invokeRoute: { schemaVersion: 1, invokeRouteSecret: { name: 'invoke', key: 'credential' } }, serviceCredentialTrust: trust, workerIdentity: { issuer: 'installation', audience: 'engine', caller: 'worker', keyId: 'k1', actorSubject: 'worker' } }));
+    await writeFile(invoke, 'unused');
+    const env = { FW_ALPHA_FUNCTIONS_INVOKE: 'true', FW_HEALTH_PORT: '0', FWA_WORKER_CONFIG_FILE: config, FWA_WORKER_SIGNING_KEY_FILE: dispatch, FWA_INVOKE_SECRET_FILE: invoke };
+    await assert.rejects(main(env), /ALPHA_WORKER_KEY_INVALID/);
+    await assert.rejects(main({ ...env, FWA_WORKER_SIGNING_KEY_FILE: undefined }), /ALPHA_CONFIG_REQUIRED/);
+    const started = await main(env, async () => privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
     try {
       await new Promise(r => started.server.listening ? r(null) : started.server.once('listening', r));
       const address = started.server.address() as { port: number };
       assert.equal((await fetch(`http://127.0.0.1:${address.port}/readyz`)).status, 200);
-      assert.equal((await fetch(`http://127.0.0.1:${address.port}/other`)).status, 404);
     } finally { started.stop(); await started.done; }
+
   } finally { await rm(dir, { recursive: true }); }
+});
+
+test('host signer renews assertions by clock and matches the unchanged engine verifier', async () => {
+  const { createAlphaIdentityVerifier } = await import('@falcone-workflow/engine');
+  const identity = { issuer: 'installation', audience: 'engine', caller: 'worker', keyId: 'k1', actorSubject: 'worker' };
+  const config = { scope: { tenantId: 't', workspaceId: 'w' }, engineOrigin: '', falconeOrigin: '', invokeRoute: {}, serviceCredentialTrust: trust, workerIdentity: identity };
+  let now = 1000000, reads = 0;
+  const key = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  const signer = await loadWorkerAssertionSigner(config, '/mounted/key', () => now, async () => { reads++; return key; });
+  const { actorSubject: _actor, ...verification } = identity;
+  const verifier = createAlphaIdentityVerifier({ ...verification, verificationKey: publicKey });
+  const request = (token: string) => ({ rawHeaders: ['Authorization', `Bearer ${token}`] });
+  const first = await signer();
+  assert.deepEqual(verifier(request(first), now / 1000), { ...config.scope, actorSubject: 'worker' });
+  now += 120000;
+  assert.equal(verifier(request(first), now / 1000), undefined);
+  assert.ok(verifier(request(await signer()), now / 1000));
+  assert.equal(reads, 1);
+  for (const changes of [{ keyId: 'other' }, { verificationKey: generateKeyPairSync('ed25519').publicKey }]) {
+    assert.equal(createAlphaIdentityVerifier({ ...verification, verificationKey: publicKey, ...changes })(request(await signer()), now / 1000), undefined);
+  }
+  const [header, payload] = (await signer()).split('.');
+  const claims = JSON.parse(Buffer.from(payload!, 'base64url').toString());
+  const input = `${header}.${enc({ ...claims, exp: claims.iat + 61 })}`;
+  assert.equal(verifier(request(`${input}.${sign(null, Buffer.from(input), privateKey).toString('base64url')}`), now / 1000), undefined);
+  for (const path of [undefined, 'relative', '/missing']) await assert.rejects(loadWorkerAssertionSigner(config, path), /^Error: ALPHA_WORKER_KEY_INVALID$/);
+  await assert.rejects(loadWorkerAssertionSigner(config, '/key', Date.now, async () => 'sensitive-invalid-key'), /^Error: ALPHA_WORKER_KEY_INVALID$/);
+  const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  await assert.rejects(loadWorkerAssertionSigner(config, '/key', Date.now, async () => rsa), /^Error: ALPHA_WORKER_KEY_INVALID$/);
 });

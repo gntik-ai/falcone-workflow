@@ -19,7 +19,7 @@ test('alpha manifests pass a server-side dry run (restricted Pod Security in cre
   const d = 'c'.repeat(64);
   const values: RenderValues = { namespace, engineImage: `registry.invalid/engine@sha256:${d}`, workerImage: `registry.invalid/worker@sha256:${d}`,
     runtimeDbSecret: 'db-runtime', migrationDbSecret: 'db-migration', engineConfigmap: 'engine-config', workerConfigmap: 'worker-config',
-    dispatchSecret: 'dispatch', dispatchSecretKey: 'credential', invokeSecret: 'invoke', invokeSecretKey: 'credential',
+    workerSigningSecret: 'dispatch', workerSigningSecretKey: 'credential', invokeSecret: 'invoke', invokeSecretKey: 'credential',
     facadeNamespace: 'falcone', facadePodName: 'facade', falconeNamespace: 'falcone', falconePodName: 'gateway', falconePort: '8080',
     databaseCidr: '10.0.0.5/32', databasePort: '5432' };
   const manifest = render(values).yaml;
