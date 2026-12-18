@@ -95,3 +95,35 @@ regression evidence, not an installed alpha or staging qualification. An earlier
 run exposed a corrected test-clock assumption and a transient PostgreSQL cleanup
 connection termination; the final full run passed. The merged revision and actual
 lineage/#420 consumer adoption must be recorded after those actions occur.
+
+Alpha combined host bootstrap (#438)
+
+The engine package exports `createAlphaEngineBootstrap(pool, options)` (a Node
+HTTP listener) and `startAlphaEngineHost(pool, options, runtimeOptions)` (the
+existing runtime host plus that listener). #420 imports these directly; no custom
+bootstrap module, signer or unsigned mode is required or provided.
+
+All options are required: `facadeIdentity` and `workerIdentity` each use #434's
+`{ issuer, audience, caller, keyId, verificationKey }` Ed25519 public verification
+configuration; their callers must differ. `workerScope` is the installation's
+single `{ tenantId, workspaceId }`. `invokeRouteSecret` is the installation's
+`{ name, key }`, matching the worker's validated v1 invoke-route configuration.
+`valid` is the existing pinned `ContractValidator` port; it must validate the
+immutable definition/run contract schemas, never accept all values at runtime.
+`pool` is the existing non-owner runtime PostgreSQL pool. Missing trust settings,
+public keys or validator refuse startup. Public identities cannot authorize worker
+routes, and worker identities cannot authorize public routes.
+
+`runtimeOptions` is the existing `startRuntime` object: `env` supplies the documented
+runtime configuration (`FW_ROLE=engine` is mandatory), `databaseCheck` supplies
+readiness, `listen=false` permits the embedder to bind the returned server, and
+`log` receives only the runtime's redacted lifecycle/configuration records. If no
+database check is provided readiness remains false. Pool lifecycle and TLS belong
+to the embedding host. Do not log request headers/bodies on the worker channel.
+
+The worker always resolves the committed run/task/attempt/fence before reading its
+installation Secret. **NON-PRODUCTION LIMIT:** the worker presents one
+installation-wide service credential to Falcone's invoke route; the engine's
+binding is the only per-task gate, and Falcone does not check per task. Close this
+before production (falcone #1533 and client #275), alongside the open security
+qualification question. R3 second review and administrator approval remain required.

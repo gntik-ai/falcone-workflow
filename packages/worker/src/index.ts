@@ -10,15 +10,18 @@ export interface Dispatch {
   complete(task: ClaimedTask, output: unknown): Promise<unknown>;
   fail(task: ReportIdentity, error: { code: string; reason: string }): Promise<unknown>;
 }
+export type CredentialLineage = VerifiedScope & Pick<ClaimedTask, 'runId' | 'rootRunId' | 'operationId' | 'attemptId' | 'fencingToken'> & { authorityReference: string };
+export class AuthorizationFailure extends Error {
+  readonly code = 'AUTHORIZATION_FAILED';
+  constructor() { super('Execution authorization failed'); this.name = 'AuthorizationFailure'; }
+}
 export interface WorkerOptions {
   alpha: boolean;
   scope: VerifiedScope;
   falconeOrigin: string;
   dispatch: Dispatch;
-  /** Must resolve only policy-approved Secret references, validate the signature,
-   * expiry and lineage binding, and return a short-lived workspace credential.
-   * This is a required deployment injection, with no credential-free fallback. */
-  resolveCredential(reference: SecretReference, lineage: VerifiedScope & { runId: string; rootRunId: string }): Promise<string>;
+  /** Required authoritative gate, followed by installation-only Secret resolution. */
+  resolveCredential(reference: SecretReference, lineage: CredentialLineage): Promise<string>;
   timeoutMs?: number;
 }
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -53,8 +56,8 @@ function origin(value: string): string {
 export async function executeTask(value: unknown, options: WorkerOptions): Promise<void> {
   if (!options.alpha) return;
   try { validateTask(value, options.scope); }
-  catch (error) {
-    if (!validReportIdentity(value, options.scope)) throw error;
+  catch {
+    if (!validReportIdentity(value, options.scope)) throw new AuthorizationFailure();
     await options.dispatch.fail(value, { code: 'INVALID_TASK', reason: 'Invalid or unauthorized functions.invoke task' });
     return;
   }
@@ -64,11 +67,12 @@ export async function executeTask(value: unknown, options: WorkerOptions): Promi
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new Error('Invalid invoke timeout');
   const fail = (code: string, reason: string) => options.dispatch.fail(task, { code, reason });
   if (task.ambiguous) { await fail('AMBIGUOUS_INVOKE', 'A previous claim may have invoked the function'); return; }
+  if (!text(task.authorityReference)) { await fail('AUTHORIZATION_FAILED', 'Execution authorization failed'); return; }
   let credential: string;
   try {
-    credential = await options.resolveCredential(task.credential, { ...options.scope, runId: task.runId, rootRunId: task.rootRunId });
+    credential = await options.resolveCredential(task.credential, { tenantId: task.tenantId, workspaceId: task.workspaceId, runId: task.runId, rootRunId: task.rootRunId, operationId: task.operationId, attemptId: task.attemptId, fencingToken: task.fencingToken, authorityReference: task.authorityReference });
     requireSignedCredential(credential);
-  } catch { await fail('CREDENTIAL_UNAVAILABLE', 'Lineage credential could not be resolved'); return; }
+  } catch { await fail('AUTHORIZATION_FAILED', 'Execution authorization failed'); return; }
   // Persist before sending: any crash after this point has an unknown outcome.
   if (Date.parse(task.leaseUntil) <= Date.now() || !await options.dispatch.begin(task)) return;
   const operationKey = createHash('sha256').update(JSON.stringify([task.tenantId, task.workspaceId, task.runId, task.operationId])).digest('hex');
@@ -89,6 +93,7 @@ export async function executeTask(value: unknown, options: WorkerOptions): Promi
     }
     const body: unknown = await response.json();
     if (!object(body)) throw new InvokeFailure('AMBIGUOUS_INVOKE', 'Unrecognized Falcone invoke response');
+    if (JSON.stringify(body).includes(credential)) throw new InvokeFailure('FUNCTION_INVOKE_REJECTED', 'Unsafe Falcone result');
     if (body.status === 'failed') throw new InvokeFailure('FUNCTION_ERROR', 'Function execution failed');
     if (body.status !== 'completed' || !text(body.invocationId) || body.resourceId !== task.target) {
       throw new InvokeFailure('AMBIGUOUS_INVOKE', 'Unrecognized Falcone invoke outcome');
@@ -103,11 +108,15 @@ export async function executeTask(value: unknown, options: WorkerOptions): Promi
     if (!object(result) || result.activationId !== body.invocationId || result.status !== 'available' || !Object.hasOwn(result, 'result')) {
       throw new InvokeFailure('AMBIGUOUS_INVOKE', 'Completed activation result is unavailable');
     }
+    if (JSON.stringify(result).includes(credential)) throw new InvokeFailure('FUNCTION_INVOKE_REJECTED', 'Unsafe Falcone result');
     output = { status: 'success', activationId: body.invocationId, result: result.result };
   } catch (error) {
     failure = error instanceof InvokeFailure ? { code: error.code, reason: error.message }
       : { code: 'AMBIGUOUS_INVOKE', reason: 'Falcone invoke outcome is unknown' };
   }
+  // Drop our credential references before waiting for outcome reporting.
+  credential = '';
+  headers.authorization = '';
   // Reporting failure must never cause another invocation.
   if (failure) await options.dispatch.fail(task, failure);
   else await options.dispatch.complete(task, output);
@@ -136,3 +145,5 @@ export async function runWorker(options: WorkerOptions, signal: AbortSignal): Pr
 }
 export * from './transport.js';
 export * from './config.js';
+
+export * from './bootstrap.js';

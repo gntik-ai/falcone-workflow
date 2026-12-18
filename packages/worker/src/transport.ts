@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import type { SecretReference, VerifiedScope } from '@falcone-workflow/engine';
-import type { Dispatch, ReportIdentity } from './index.js';
+import type { SecretReference } from '@falcone-workflow/engine';
+import type { CredentialLineage, Dispatch, ReportIdentity } from './index.js';
 
 /** Reject unsigned JWTs before any transport. Signature/issuer/audience/policy
  * verification remains mandatory in the supplied authoritative verifier. */
@@ -15,9 +15,9 @@ export function requireSignedCredential(token: string): void {
 export function secretCredentialResolver(options: {
   /** Operator allowlist of projected Secret files; no task-controlled paths. */
   bindings: readonly { reference: SecretReference; path: string }[];
-  verify(token: string, lineage: VerifiedScope & { runId: string; rootRunId: string }): Promise<boolean>;
+  verify(token: string, lineage: CredentialLineage): Promise<boolean>;
 }) {
-  return async (reference: SecretReference, lineage: VerifiedScope & { runId: string; rootRunId: string }): Promise<string> => {
+  return async (reference: SecretReference, lineage: CredentialLineage): Promise<string> => {
     const binding = options.bindings.find(b => b.reference.name === reference.name && b.reference.key === reference.key);
     if (!binding) throw new Error('Unapproved Secret reference');
     const token = (await readFile(binding.path, 'utf8')).trim();
