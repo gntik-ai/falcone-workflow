@@ -1,0 +1,77 @@
+import type pg from 'pg';
+import { transaction, type VerifiedScope } from '../persistence/index.js';
+import type { Occurrence } from '../runs/completion.js';
+
+export interface SecretReference { name: string; key: string }
+export interface ClaimedTask extends VerifiedScope {
+  runId: string; rootRunId: string; operationId: string; type: 'functions.invoke'; target: string;
+  input: unknown; expectedRevision: string; fencingToken: string; leaseUntil: string;
+  credential: SecretReference; ambiguous: boolean;
+}
+export interface ClaimIdentity { runId: string; operationId: string; fencingToken: string }
+export interface TaskLease { token: string; until: string; invokeStarted: boolean }
+export function lookupTaskType(type: string, alpha: boolean) {
+  return { type, status: type === 'functions.invoke' && alpha ? 'alpha' as const : 'migration_blocker' as const };
+}
+export interface ClaimOptions {
+  alpha: boolean;
+  /** Trusted policy lookup from committed lineage, never from task input. No credential values. */
+  credentialForRun(lineage: VerifiedScope & { runId: string; rootRunId: string }): Promise<SecretReference>;
+}
+export const ALPHA_LEASE_MS = 60_000;
+
+/** Scope is the authenticated worker's single authorized tenant/workspace. */
+export async function claimTask(pool: pg.Pool, scope: VerifiedScope, options: ClaimOptions): Promise<ClaimedTask | null> {
+  if (!options.alpha) return null;
+  return transaction(pool, scope, async client => {
+    // All operations lock the run first; a second replica skips runs already being claimed.
+    const row = (await client.query<{
+      run_id: string; root_id: string; operation_id: string; revision: string; state: Occurrence;
+    }>(`SELECT r.id AS run_id, r.root_id, t.operation_id, r.revision, n.state
+      FROM runs r JOIN tasks t ON (t.tenant_id,t.workspace_id,t.run_id)=(r.tenant_id,r.workspace_id,r.id)
+      JOIN node_occurrences n ON (n.tenant_id,n.workspace_id,n.id)=(t.tenant_id,t.workspace_id,t.id)
+      WHERE r.tenant_id=$1 AND r.workspace_id=$2 AND r.state->>'executionStatus'<>'terminal'
+      AND n.state->>'status'='ready' AND n.state->>'type'='functions.invoke'
+      AND (n.state->'lease' IS NULL OR (n.state->'lease'->>'until')::timestamptz <= clock_timestamp())
+      ORDER BY r.id,t.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED`, [scope.tenantId, scope.workspaceId])).rows[0];
+    if (!row) return null;
+    // The candidate join may have used a snapshot taken just before another
+    // claim released its run lock. Re-read eligibility while holding that lock.
+    const current = (await client.query<{ state: Occurrence; revision: string }>(`SELECT n.state,r.revision
+      FROM runs r JOIN node_occurrences n ON (n.tenant_id,n.workspace_id,n.run_id)=(r.tenant_id,r.workspace_id,r.id)
+      WHERE r.tenant_id=$1 AND r.workspace_id=$2 AND r.id=$3 AND n.id=$4
+      AND r.state->>'executionStatus'<>'terminal' AND n.state->>'status'='ready'
+      AND (n.state->'lease' IS NULL OR (n.state->'lease'->>'until')::timestamptz<=clock_timestamp())`,
+      [scope.tenantId, scope.workspaceId, row.run_id, JSON.stringify([row.run_id, row.operation_id])])).rows[0];
+    if (!current) return null;
+    row.state = current.state; row.revision = current.revision;
+    const rootRunId = row.root_id ?? row.run_id;
+    const credential = await options.credentialForRun({ ...scope, runId: row.run_id, rootRunId });
+    if (!credential || !/^[a-z0-9][a-z0-9.-]{0,252}$/.test(credential.name) || !/^[a-zA-Z0-9._-]+$/.test(credential.key)) throw new Error('Invalid lineage credential reference');
+    const key = [scope.tenantId, scope.workspaceId, row.run_id, JSON.stringify([row.run_id, row.operation_id])];
+    const lease = (await client.query<{ token: string; until: string }>(`UPDATE tasks SET lease_generation=lease_generation+1
+      WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4
+      RETURNING lease_generation::text AS token, (clock_timestamp()+$5*interval '1 millisecond')::text AS until`, [...key, ALPHA_LEASE_MS])).rows[0]!;
+    const until = new Date(lease.until).toISOString();
+    const ambiguous = row.state.lease?.invokeStarted ?? false;
+    await client.query(`UPDATE node_occurrences SET state=jsonb_set(state,'{lease}',$5::jsonb)
+      WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4`, [...key, JSON.stringify({ token: lease.token, until, invokeStarted: ambiguous })]);
+    return { ...scope, runId: row.run_id, rootRunId, operationId: row.operation_id,
+      type: 'functions.invoke', target: row.state.target!, input: row.state.input,
+      expectedRevision: row.revision, fencingToken: lease.token, leaseUntil: until,
+      credential: { name: credential.name, key: credential.key }, ambiguous };
+  });
+}
+
+/** Durable send marker: reclaiming after a crash must not blindly repeat an unknown effect. */
+export async function beginTaskInvoke(pool: pg.Pool, scope: VerifiedScope, claim: ClaimIdentity): Promise<boolean> {
+  return transaction(pool, scope, async client => {
+    const key = [scope.tenantId, scope.workspaceId, claim.runId];
+    await client.query('SELECT id FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3 FOR UPDATE', key);
+    const result = await client.query(`UPDATE node_occurrences SET state=jsonb_set(state,'{lease,invokeStarted}','true')
+      WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4 AND state->>'status'='ready'
+      AND state->'lease'->>'token'=$5 AND (state->'lease'->>'until')::timestamptz>clock_timestamp()
+      AND state->'lease'->>'invokeStarted'='false'`, [...key, JSON.stringify([claim.runId, claim.operationId]), claim.fencingToken]);
+    return result.rowCount === 1;
+  });
+}

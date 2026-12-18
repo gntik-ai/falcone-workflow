@@ -17,7 +17,7 @@ importers:
     dependencies:
       '@kubernetes/client-node':
         specifier: 1.4.0
-        version: 1.4.0(bare-buffer@3.7.4)
+        version: 1.4.0
       js-yaml:
         specifier: 4.3.3
         version: 4.3.3
@@ -86,6 +86,19 @@ importers:
       '@types/node':
         specifier: 22.19.1
         version: 22.19.1
+
+  packages/worker:
+    dependencies:
+      '@falcone-workflow/engine':
+        specifier: workspace:*
+        version: link:../engine
+    devDependencies:
+      '@types/node':
+        specifier: 22.19.1
+        version: 22.19.1
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
 
 packages:
 
@@ -375,9 +388,6 @@ packages:
   openid-client@6.9.1:
     resolution: {integrity: sha512-wysSRjtNRRpu1S/HCVaQ7LRPSNc42lhS1szB1SihVTcA2kAarpzKyvAd+sjFX41ky7iDblGerORC8ASwpt3zqA==}
 
-  pg-cloudflare@1.4.1:
-    resolution: {integrity: sha512-6PQbsFWZcp9EmJEwy5cGQ2La+AMWpP46lgbb8X+U/XsHIUweYDNCpeuKck5RxL2MdVFi7krbbEi5nX4Zh7JhrQ==}
-
   pg-connection-string@2.14.1:
     resolution: {integrity: sha512-qR3kGNPBLpCNtz0evbKA0Y/MRFXwSSdT+pTJvYp/bXTcReZbvX1kzF0IyTc1QnxqF7AZbOeBhNL8R5mYQZV/MA==}
 
@@ -547,7 +557,7 @@ snapshots:
     dependencies:
       jsep: 1.6.0
 
-  '@kubernetes/client-node@1.4.0(bare-buffer@3.7.4)':
+  '@kubernetes/client-node@1.4.0':
     dependencies:
       '@types/js-yaml': 4.0.9
       '@types/node': 24.19.5
@@ -563,7 +573,7 @@ snapshots:
       rfc4648: 1.5.4
       socks-proxy-agent: 8.0.5
       stream-buffers: 3.0.3
-      tar-fs: 3.1.4(bare-buffer@3.7.4)
+      tar-fs: 3.1.4
       ws: 8.23.3
     transitivePeerDependencies:
       - bare-abort-controller
@@ -628,27 +638,24 @@ snapshots:
 
   bare-events@2.10.3: {}
 
-  bare-fs@4.10.0(bare-buffer@3.7.4):
+  bare-fs@4.10.0:
     dependencies:
       bare-events: 2.10.3
       bare-path: 3.1.3
-      bare-stream: 2.13.4(bare-buffer@3.7.4)(bare-events@2.10.3)
+      bare-stream: 2.13.4(bare-events@2.10.3)
       bare-url: 2.7.0
-    optionalDependencies:
-      bare-buffer: 3.7.4
     transitivePeerDependencies:
       - bare-abort-controller
       - react-native-b4a
 
   bare-path@3.1.3: {}
 
-  bare-stream@2.13.4(bare-buffer@3.7.4)(bare-events@2.10.3):
+  bare-stream@2.13.4(bare-events@2.10.3):
     dependencies:
       b4a: 1.9.1
       streamx: 2.28.1
       teex: 1.0.1
     optionalDependencies:
-      bare-buffer: 3.7.4
       bare-events: 2.10.3
     transitivePeerDependencies:
       - react-native-b4a
@@ -803,9 +810,6 @@ snapshots:
       jose: 6.3.1
       oauth4webapi: 3.8.9
 
-  pg-cloudflare@1.4.1:
-    optional: true
-
   pg-connection-string@2.14.1: {}
 
   pg-int8@1.0.1: {}
@@ -831,8 +835,6 @@ snapshots:
       pg-protocol: 1.16.1
       pg-types: 2.2.0
       pgpass: 1.0.5
-    optionalDependencies:
-      pg-cloudflare: 1.4.1
 
   pgpass@1.0.5:
     dependencies:
@@ -885,22 +887,19 @@ snapshots:
       - bare-abort-controller
       - react-native-b4a
 
-  tar-fs@3.1.4(bare-buffer@3.7.4):
+  tar-fs@3.1.4:
     dependencies:
       pump: 3.0.4
-      tar-stream: 3.3.0(bare-buffer@3.7.4)
-    optionalDependencies:
-      bare-fs: 4.10.0(bare-buffer@3.7.4)
-      bare-path: 3.1.3
+      tar-stream: 3.3.0
     transitivePeerDependencies:
       - bare-abort-controller
       - bare-buffer
       - react-native-b4a
 
-  tar-stream@3.3.0(bare-buffer@3.7.4):
+  tar-stream@3.3.0:
     dependencies:
       b4a: 1.9.1
-      bare-fs: 4.10.0(bare-buffer@3.7.4)
+      bare-fs: 4.10.0
       fast-fifo: 1.3.2
       streamx: 2.28.1
     transitivePeerDependencies:

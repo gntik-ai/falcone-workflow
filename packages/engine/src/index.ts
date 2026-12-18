@@ -7,3 +7,6 @@ export * from './runs/index.js';
 
 export * from './definitions/index.js';
 export * from './api/index.js';
+
+export * from './tasks/index.js';
+export * from './tasks/api.js';
