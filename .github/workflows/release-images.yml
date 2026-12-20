@@ -1,0 +1,207 @@
+name: release-images
+
+on:
+  push:
+    # Every tag triggers validation; non-vX.Y.Z tags produce a failed release-images run.
+    tags: ['**']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (strict X.Y.Z)
+        required: true
+        type: string
+      dry_run:
+        description: Build both images without pushing or creating repositories
+        type: boolean
+        default: true
+      create_repositories:
+        description: Create missing public Docker Hub repositories when publishing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-images
+  cancel-in-progress: false
+
+env:
+  # Docker Official Image multi-platform index for node:22-bookworm-slim.
+  NODE_IMAGE: docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Validate release and required secrets
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == push ]]; then
+            [[ "$REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
+              echo '::error::Release tag must be strictly vX.Y.Z'; exit 1;
+            }
+            version="${REF_NAME#v}"
+            push=true
+          else
+            [[ "$INPUT_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
+              echo '::error::version must be strictly X.Y.Z'; exit 1;
+            }
+            version="$INPUT_VERSION"
+            push=false
+            if [[ "$DRY_RUN" == false ]]; then push=true; fi
+          fi
+          missing=false
+          for secret in DOCKERHUB_USERNAME DOCKERHUB_TOKEN; do
+            if [[ -z "${!secret}" ]]; then
+              echo "::error::Missing repository secret: $secret"
+              missing=true
+            fi
+          done
+          if [[ "$missing" == true ]]; then exit 1; fi
+          {
+            echo "version=$version"
+            echo "sha_tag=sha-${GITHUB_SHA:0:12}"
+            echo "push=$push"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Refuse private repositories and existing tags before any push
+        if: steps.meta.outputs.push == 'true'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          SHA_TAG: ${{ steps.meta.outputs.sha_tag }}
+          CREATE_REPOSITORIES: ${{ inputs.create_repositories }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          def request(url, *, data=None, token=None, method=None, missing_ok=False):
+              headers = {
+                  "Content-Type": "application/json",
+                  "Accept": "application/vnd.oci.image.index.v1+json, "
+                            "application/vnd.docker.distribution.manifest.list.v2+json, "
+                            "application/vnd.oci.image.manifest.v1+json, "
+                            "application/vnd.docker.distribution.manifest.v2+json, application/json",
+              }
+              if token:
+                  headers["Authorization"] = "Bearer " + token
+              body = None if data is None else json.dumps(data).encode()
+              req = urllib.request.Request(url, data=body, headers=headers, method=method)
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as response:
+                      return response.read()
+              except urllib.error.HTTPError as error:
+                  if missing_ok and error.code == 404:
+                      return None
+                  raise SystemExit(f"::error::Docker Hub request failed (HTTP {error.code})")
+              except urllib.error.URLError:
+                  raise SystemExit("::error::Docker Hub request failed; refusing to publish")
+
+          hub = "https://hub.docker.com/v2/"
+          token = json.loads(request(hub + "users/login/", data={
+              "username": os.environ["DOCKERHUB_USERNAME"],
+              "password": os.environ["DOCKERHUB_TOKEN"],
+          }))["token"]
+          missing = []
+          for role in ("engine", "worker"):
+              name = "falcone-workflow-alpha-" + role
+              repo = "gntik/" + name
+              result = request(hub + "repositories/" + repo + "/", token=token, missing_ok=True)
+              if result is None:
+                  if os.environ["CREATE_REPOSITORIES"] != "true":
+                      raise SystemExit(f"::error::Missing public repository {repo}; set create_repositories=true")
+                  missing.append(name)
+                  continue
+              if json.loads(result)["is_private"]:
+                  raise SystemExit(f"::error::Repository {repo} must be public")
+              auth = json.loads(request(
+                  "https://auth.docker.io/token?service=registry.docker.io&scope=repository:"
+                  + repo + ":pull"))["token"]
+              for tag in (os.environ["VERSION"], os.environ["SHA_TAG"]):
+                  # Only 404 means absent. Authentication, rate limit and network failures abort.
+                  result = request("https://registry-1.docker.io/v2/" + repo + "/manifests/" + tag,
+                                   token=auth, method="HEAD", missing_ok=True)
+                  if result is not None:
+                      raise SystemExit(f"::error::Refusing existing tag {repo}:{tag}; nothing pushed")
+          for name in missing:
+              request(hub + "repositories/", token=token, data={
+                  "namespace": "gntik", "name": name, "is_private": False,
+              })
+          PY
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
+        if: steps.meta.outputs.push == 'true'
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Build and optionally publish engine
+        id: engine
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          file: deploy/alpha/Dockerfile.engine
+          build-args: NODE_IMAGE=${{ env.NODE_IMAGE }}
+          push: ${{ steps.meta.outputs.push == 'true' }}
+          tags: |
+            docker.io/gntik/falcone-workflow-alpha-engine:${{ steps.meta.outputs.version }}
+            docker.io/gntik/falcone-workflow-alpha-engine:${{ steps.meta.outputs.sha_tag }}
+      - name: Build and optionally publish worker
+        id: worker
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          file: deploy/alpha/Dockerfile.worker
+          build-args: NODE_IMAGE=${{ env.NODE_IMAGE }}
+          push: ${{ steps.meta.outputs.push == 'true' }}
+          tags: |
+            docker.io/gntik/falcone-workflow-alpha-worker:${{ steps.meta.outputs.version }}
+            docker.io/gntik/falcone-workflow-alpha-worker:${{ steps.meta.outputs.sha_tag }}
+      - name: Write release-images.json and job summary
+        if: steps.meta.outputs.push == 'true'
+        env:
+          ENGINE_DIGEST: ${{ steps.engine.outputs.digest }}
+          WORKER_DIGEST: ${{ steps.worker.outputs.digest }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          images = []
+          for role in ("engine", "worker"):
+              image = "docker.io/gntik/falcone-workflow-alpha-" + role
+              digest = os.environ[role.upper() + "_DIGEST"]
+              if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+                  raise SystemExit(f"Invalid published digest for {image}")
+              images.append({"image": image, "reference": image + "@" + digest, "digest": digest})
+          content = json.dumps(images, indent=2) + "\n"
+          Path("release-images.json").write_text(content)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("### release-images.json\n\n```json\n" + content + "```\n")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.meta.outputs.push == 'true'
+        with:
+          name: release-images
+          path: release-images.json
+          if-no-files-found: error
