@@ -1,0 +1,123 @@
+name: staging-images
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: staging-images-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  # Same digest-pinned node:22-bookworm-slim index as release-images.yml.
+  NODE_IMAGE: docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+  SOURCE_URL: https://github.com/gntik-ai/falcone-workflow
+
+jobs:
+  staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Compute tag
+        id: meta
+        shell: bash
+        run: echo "tag=git-${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check whether the engine tag already exists
+        id: engine_existing
+        env:
+          IMAGE: ghcr.io/gntik-ai/falcone-workflow-alpha-engine
+          TAG: ${{ steps.meta.outputs.tag }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          if out=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{.Manifest.Digest}}' 2>&1); then
+            echo "digest=$out" >> "$GITHUB_OUTPUT"
+          elif grep -qiE 'not found|manifest unknown|name unknown' <<<"$out"; then
+            echo "digest=" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Cannot determine whether $IMAGE:$TAG exists; refusing to push"; echo "$out"; exit 1
+          fi
+      - name: Build and publish engine
+        id: engine
+        if: steps.engine_existing.outputs.digest == ''
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          file: deploy/alpha/Dockerfile.engine
+          build-args: NODE_IMAGE=${{ env.NODE_IMAGE }}
+          push: true
+          provenance: false
+          labels: |
+            org.opencontainers.image.source=${{ env.SOURCE_URL }}
+          tags: ghcr.io/gntik-ai/falcone-workflow-alpha-engine:${{ steps.meta.outputs.tag }}
+
+      - name: Check whether the worker tag already exists
+        id: worker_existing
+        env:
+          IMAGE: ghcr.io/gntik-ai/falcone-workflow-alpha-worker
+          TAG: ${{ steps.meta.outputs.tag }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          if out=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{.Manifest.Digest}}' 2>&1); then
+            echo "digest=$out" >> "$GITHUB_OUTPUT"
+          elif grep -qiE 'not found|manifest unknown|name unknown' <<<"$out"; then
+            echo "digest=" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Cannot determine whether $IMAGE:$TAG exists; refusing to push"; echo "$out"; exit 1
+          fi
+      - name: Build and publish worker
+        id: worker
+        if: steps.worker_existing.outputs.digest == ''
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          file: deploy/alpha/Dockerfile.worker
+          build-args: NODE_IMAGE=${{ env.NODE_IMAGE }}
+          push: true
+          provenance: false
+          labels: |
+            org.opencontainers.image.source=${{ env.SOURCE_URL }}
+          tags: ghcr.io/gntik-ai/falcone-workflow-alpha-worker:${{ steps.meta.outputs.tag }}
+
+      - name: Write run summary
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          ENGINE_EXISTING: ${{ steps.engine_existing.outputs.digest }}
+          ENGINE_NEW: ${{ steps.engine.outputs.digest }}
+          WORKER_EXISTING: ${{ steps.worker_existing.outputs.digest }}
+          WORKER_NEW: ${{ steps.worker.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "### staging-images ($TAG)"
+            echo
+            for role in engine worker; do
+              upper="${role^^}"
+              existing="${upper}_EXISTING"; new="${upper}_NEW"
+              image="ghcr.io/gntik-ai/falcone-workflow-alpha-$role"
+              if [[ -n "${!existing}" ]]; then
+                digest="${!existing}"; note="tag already existed; nothing pushed"
+              else
+                digest="${!new}"; note="pushed"
+              fi
+              [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::Invalid digest for $image"; exit 1; }
+              echo "- \`$image@$digest\` ($note)"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
