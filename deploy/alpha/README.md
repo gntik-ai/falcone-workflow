@@ -8,16 +8,40 @@
 Pod Security `restricted`, non-root, read-only root filesystem and `RuntimeDefault` seccomp are not optional.
 The render check refuses a rendered set that loses any of them.
 
-## 1. Build and publish the images (administrator)
+## 1. Release the images (administrator)
 
-```sh
-NODE_IMAGE=docker.io/library/node:22-bookworm-slim@sha256:<digest> \
-  deploy/alpha/build.sh <registry>/<repository> <local-tag>
-```
+The `release-images` GitHub Actions workflow builds `deploy/alpha/Dockerfile.engine` and
+`deploy/alpha/Dockerfile.worker` using one digest-pinned `node:22-bookworm-slim` base image.
+It publishes public `docker.io/gntik/falcone-workflow-alpha-engine` (also contains the migration
+entry point `dist/alpha/migrate-cli.js`) and `docker.io/gntik/falcone-workflow-alpha-worker`.
 
-`build.sh` refuses a base image given by tag. The two images are `falcone-workflow-alpha-engine`
-(engine, and the migration entry point `dist/alpha/migrate-cli.js`) and `falcone-workflow-alpha-worker`.
-CI does not publish them. Push them and note each `repo@sha256:<digest>`; manifests accept digests only.
+1. Configure repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` with permission to push
+   to the `gntik` repositories (and create repositories if needed). Both are required even for a
+   dry run; a missing secret fails before building and is named in the error.
+2. Select **Actions → release-images → Run workflow**, select the release branch/ref and enter
+   `version`, strictly `X.Y.Z` (no prefix, leading zeros or suffix). Leave `dry_run=true` (the default)
+   to build both images without pushing, logging in to Docker or creating repositories.
+3. Run again with `dry_run=false` to publish. For the first release, set
+   `create_repositories=true` to create missing public Docker Hub repositories; its default is false.
+   Alternatively push a strictly formatted tag such as `v0.1.0` to publish; repositories must
+   already exist for tag-triggered releases. Any other tag fails validation before building.
+
+Published tags are `X.Y.Z` and `sha-<first 12 characters of the commit SHA>` for both images.
+Before any build or push, publishing checks both repositories are public and refuses if either tag
+already exists for either image, including a re-run of the same version or commit. Registry errors
+also stop publication. Releases are serialized; avoid concurrent manual pushes to these repositories.
+A failure after the first image is published can leave a partial release; do not overwrite its tags.
+
+A successful publication writes `release-images.json` as a downloadable `release-images` artifact
+and includes its JSON in the job summary: `[{"image":"docker.io/gntik/falcone-workflow-alpha-engine",
+"reference":"docker.io/gntik/falcone-workflow-alpha-engine@sha256:...","digest":"sha256:..."}, ...]`.
+Use each `reference` for the alpha manifest, which accepts digests only. Check the digests with
+`docker buildx imagetools inspect <image>:<version>` before deploying. Dry runs produce no release JSON
+because they publish no registry digests.
+
+The manual alternative remains `NODE_IMAGE=docker.io/library/node:22-bookworm-slim@sha256:<digest>
+deploy/alpha/build.sh <registry>/<repository> <local-tag>`; `build.sh` refuses an unpinned base image.
+Push the resulting images manually and record their digest references.
 
 ## 2. Objects the administrator supplies (never in this repository)
 
