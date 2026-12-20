@@ -39,6 +39,14 @@ Use each `reference` for the alpha manifest, which accepts digests only. Check t
 `docker buildx imagetools inspect <image>:<version>` before deploying. Dry runs produce no release JSON
 because they publish no registry digests.
 
+For staging, the `staging-images` workflow (`.github/workflows/staging-images.yml`) runs on every push
+to `main`. It builds both Dockerfiles with the same pinned base image and pushes
+`ghcr.io/gntik-ai/falcone-workflow-alpha-engine` and `ghcr.io/gntik-ai/falcone-workflow-alpha-worker`
+tagged `git-<first 12 characters of the commit SHA>`, using only `GITHUB_TOKEN` (no Docker Hub
+secret) and labelled `org.opencontainers.image.source`. An existing `git-<sha>` tag is never
+overwritten: nothing is pushed and its existing digest is reported. The run summary lists both
+`image@sha256` references. If GHCR creates the packages private, the administrator makes them public once.
+
 The manual alternative remains `NODE_IMAGE=docker.io/library/node:22-bookworm-slim@sha256:<digest>
 deploy/alpha/build.sh <registry>/<repository> <local-tag>`; `build.sh` refuses an unpinned base image.
 Push the resulting images manually and record their digest references.
