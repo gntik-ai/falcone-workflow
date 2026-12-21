@@ -3,12 +3,15 @@
 ARG NODE_IMAGE
 FROM ${NODE_IMAGE} AS build
 WORKDIR /src
-RUN corepack enable
+# Use the image deploy tool independently of the repository/CI pnpm pin.
+ENV COREPACK_ENABLE_PROJECT_SPEC=0
+ENV npm_config_manage_package_manager_versions=false
+RUN corepack enable && corepack prepare pnpm@10.34.5 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages ./packages
 RUN pnpm install --frozen-lockfile --filter @falcone-workflow/worker...
 RUN pnpm --filter @falcone-workflow/engine run build && pnpm --filter @falcone-workflow/worker run build
-RUN pnpm --filter @falcone-workflow/worker deploy --legacy --prod /out \
+RUN pnpm --filter @falcone-workflow/worker --config.force-legacy-deploy=true deploy --prod /out \
  && rm -rf /out/src /out/dist/test-build /out/tsconfig*.json
 
 FROM ${NODE_IMAGE}
