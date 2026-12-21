@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, sign } from 'node:crypto';
+import { createHmac, generateKeyPairSync, sign } from 'node:crypto';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,6 +25,48 @@ test('service credential verifier checks signature, key id, issuer, audience and
     token({ iss: 'falcone', aud: 'functions', exp }).replace(/(\.[A-Za-z0-9_-]{10})(.)/, (_m, a: string, c: string) => a + (c === 'A' ? 'B' : 'A')), 'garbage', '']) assert.equal(await verify(bad), false);
   assert.equal(await createServiceCredentialVerifier({ ...trust, verificationKey: 'nope' })(token({ iss: 'falcone', aud: 'functions', exp })), false);
 });
+const rsaPair = generateKeyPairSync('rsa', { modulusLength: 2048 });
+for (const [algorithm, pair] of [['EdDSA', { publicKey, privateKey }], ['RS256', rsaPair]] as const) {
+  const verificationKey = pair.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const pinnedTrust = { ...trust, verificationKey };
+  const claims = { iss: 'falcone', aud: 'functions', exp: 1300, nbf: 1000 };
+  const signed = (changes = {}, header = { alg: algorithm as string, kid: 'k1' }) => {
+    const input = `${enc(header)}.${enc({ ...claims, ...changes })}`;
+    return `${input}.${sign(algorithm === 'RS256' ? 'RSA-SHA256' : null, Buffer.from(input), pair.privateKey).toString('base64url')}`;
+  };
+  test(`service credential ${algorithm} accepts pinned key and validates claims`, async () => {
+    const verify = createServiceCredentialVerifier(pinnedTrust, () => 1000000);
+    assert.equal(await verify(signed()), true);
+    assert.equal(await verify(signed({ aud: ['other', 'functions'] })), true);
+    for (const changes of [{ exp: 1000 }, { iss: 'other' }, { aud: 'other' }, { aud: ['other'] },
+      { nbf: 1006 }, { exp: undefined }]) {
+      assert.equal(await verify(signed(changes)), false);
+    }
+    assert.equal(await verify(signed({}, { alg: algorithm, kid: 'other' })), false);
+  });
+  test(`service credential ${algorithm} refuses algorithm confusion`, async () => {
+    const verify = createServiceCredentialVerifier(pinnedTrust, () => 1000000);
+    for (const alg of ['EdDSA', 'RS256', 'RS384', 'RS512', 'ES256', 'none'].filter(alg => alg !== algorithm)) {
+      assert.equal(await verify(signed({}, { alg, kid: 'k1' })), false);
+    }
+    const input = `${enc({ alg: 'HS256', kid: 'k1' })}.${enc(claims)}`;
+    const hmac = createHmac('sha256', verificationKey).update(input).digest('base64url');
+    assert.equal(await verify(`${input}.${hmac}`), false);
+  });
+}
+
+test('worker configuration refuses 1024-bit RSA SPKI and accepts 2048-bit RSA SPKI', () => {
+  const config = { scope: { tenantId: 't', workspaceId: 'w' }, engineOrigin: '', falconeOrigin: '',
+    invokeRoute: {}, workerIdentity: {}, serviceCredentialTrust: trust };
+  const weak = generateKeyPairSync('rsa', { modulusLength: 1024 }).publicKey;
+  for (const [key, accepted] of [[weak, false], [rsaPair.publicKey, true]] as const) {
+    const raw = JSON.stringify({ ...config, serviceCredentialTrust: { ...trust,
+      verificationKey: key.export({ type: 'spki', format: 'pem' }).toString() } });
+    if (accepted) assert.doesNotThrow(() => parseWorkerConfig(raw));
+    else assert.throws(() => parseWorkerConfig(raw), /ALPHA_CONFIG_INVALID/);
+  }
+});
+
 test('worker host refuses to start without its switch or files, and starts ready with them', async () => {
   await assert.rejects(main({}), /ALPHA_DISABLED/);
   await assert.rejects(main({ FW_ALPHA_FUNCTIONS_INVOKE: 'true' }), /ALPHA_CONFIG_REQUIRED/);

@@ -152,6 +152,13 @@ exports. Falcone #2166 remains the first staging flow evidence. To roll back, st
 worker invocation using administrator controls, then revert through review;
 missing binding or configuration always fails closed.
 
+The invoke credential may be a Keycloak service-account access token (RS256). Pin the realm key's
+`kid` as `serviceCredentialTrust.keyId` and its RSA SPKI PEM public key as
+`serviceCredentialTrust.verificationKey`, with the expected issuer and audience. RSA keys must be
+at least 2048 bits and accept only RS256; Ed25519 SPKI keys continue to accept only EdDSA.
+Renew the invoke credential by rewriting `FWA_INVOKE_SECRET_FILE`; the worker re-reads that file
+on every task. This installation-wide credential remains limited to non-production alpha use.
+
 The alpha file host loads an Ed25519 PKCS8 private key once from the mounted Secret file named by
 `FWA_WORKER_SIGNING_KEY_FILE`. Its `workerIdentity` configuration supplies issuer, audience, caller,
 keyId and actorSubject. Each engine request gets a newly signed 60-second assertion; the engine's

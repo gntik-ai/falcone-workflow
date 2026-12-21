@@ -76,9 +76,16 @@ migration Secret, and the entry point exits non-zero when run as the runtime rol
 "workerIdentity": {issuer,audience,caller,keyId,actorSubject} }`.
 `invokeRouteSecret` must name the invoke Secret and key given to the render command.
 
+The invoke credential may be a Keycloak service-account access token (RS256). Pin the realm key's
+`kid` as `serviceCredentialTrust.keyId` and its RSA SPKI PEM public key as
+`serviceCredentialTrust.verificationKey`, with the expected issuer and audience. RSA keys must be
+at least 2048 bits and accept only RS256; Ed25519 SPKI keys continue to accept only EdDSA.
+Renew the invoke credential by rewriting `FWA_INVOKE_SECRET_FILE`; the worker re-reads that file
+on every task. This installation-wide credential remains limited to non-production alpha use.
+
 The worker loads its private key from `FWA_WORKER_SIGNING_KEY_FILE` before listening and signs a fresh
 60-second assertion for each engine call. Missing, unreadable or invalid keys prevent startup. Restart
-both hosts to change keys; rotation without restart is unsupported. Match workerIdentity issuer,
+both hosts to change assertion signing keys; their rotation without restart is unsupported. Match workerIdentity issuer,
 audience, caller and keyId to engine.json workerIdentity; put the matching SPKI public key in its
 verificationKey. Keep this key separate from the facade signing key and the invoke-route credential.
 
