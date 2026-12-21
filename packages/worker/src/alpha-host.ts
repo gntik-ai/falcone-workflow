@@ -20,21 +20,27 @@ export interface AlphaWorkerFileConfig {
 const text = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
 const b64 = (s: string) => { if (!/^[A-Za-z0-9_-]+$/.test(s)) throw new Error(); return Buffer.from(s, 'base64url'); };
 
-/** EdDSA signature, key id, issuer, audience and expiry check for the installation service credential. */
-export function createServiceCredentialVerifier(trust: ServiceCredentialTrust, now: () => number = Date.now) {
-  let key: KeyObject | undefined;
+/** Load only the installation-pinned SPKI key types and safe RSA sizes. */
+function serviceCredentialKey(trust: ServiceCredentialTrust): KeyObject | undefined {
   try {
     if (![trust.issuer, trust.audience, trust.keyId].every(text) || !trust.verificationKey.startsWith('-----BEGIN PUBLIC KEY-----')) throw new Error();
-    key = createPublicKey(trust.verificationKey);
-    if (key.asymmetricKeyType !== 'ed25519') key = undefined;
-  } catch { key = undefined; }
+    const key = createPublicKey(trust.verificationKey);
+    if (key.asymmetricKeyType === 'ed25519' || (key.asymmetricKeyType === 'rsa' &&
+      (key.asymmetricKeyDetails?.modulusLength ?? 0) >= 2048)) return key;
+  } catch { /* Invalid trust fails closed. */ }
+  return undefined;
+}
+/** Signature algorithm is pinned by the configured key, never selected by the token. */
+export function createServiceCredentialVerifier(trust: ServiceCredentialTrust, now: () => number = Date.now) {
+  const key = serviceCredentialKey(trust);
+  const algorithm = key?.asymmetricKeyType === 'rsa' ? 'RS256' : 'EdDSA';
   return async (credential: string): Promise<boolean> => {
     try {
       if (!key) return false;
       const [h, p, s] = credential.split('.') as [string, string, string];
       const header = JSON.parse(b64(h).toString('utf8')) as { alg?: unknown; kid?: unknown };
-      if (header.alg !== 'EdDSA' || header.kid !== trust.keyId) return false;
-      if (!verify(null, Buffer.from(`${h}.${p}`), key, b64(s))) return false;
+      if (header.alg !== algorithm || header.kid !== trust.keyId) return false;
+      if (!verify(algorithm === 'RS256' ? 'RSA-SHA256' : null, Buffer.from(`${h}.${p}`), key, b64(s))) return false;
       const claims = JSON.parse(b64(p).toString('utf8')) as { iss?: unknown; aud?: unknown; exp?: unknown; nbf?: unknown };
       const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
       const seconds = now() / 1000;
@@ -46,7 +52,7 @@ export function createServiceCredentialVerifier(trust: ServiceCredentialTrust, n
 export function parseWorkerConfig(raw: string): AlphaWorkerFileConfig {
   const c = JSON.parse(raw) as AlphaWorkerFileConfig;
   if (!c || typeof c !== 'object' || Object.keys(c).sort().join(',') !== 'engineOrigin,falconeOrigin,invokeRoute,scope,serviceCredentialTrust,workerIdentity' ||
-    !text(c.scope?.tenantId) || !text(c.scope?.workspaceId) || !c.serviceCredentialTrust) throw new Error('ALPHA_CONFIG_INVALID');
+    !text(c.scope?.tenantId) || !text(c.scope?.workspaceId) || !c.serviceCredentialTrust || !serviceCredentialKey(c.serviceCredentialTrust)) throw new Error('ALPHA_CONFIG_INVALID');
   return c;
 }
 /** One non-production installation key, loaded before readiness. Never expose parser errors. */
