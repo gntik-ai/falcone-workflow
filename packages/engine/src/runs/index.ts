@@ -1,7 +1,7 @@
 import { prepareGraphWorker, type GraphWorker } from '../graph/host.js';
 import { runInput } from '../graph/validate.js';
 import type { GraphPlan } from '../graph/types.js';
-import { graphTasks, graphView, saveGraph } from '../graph/persistence.js';
+import { databaseNow, graphTasks, graphTimers, graphView, saveGraph } from '../graph/persistence.js';
 import { compileDefinition, canonical, digest, type Publication } from '../definitions/index.js';
 import { randomUUID, randomBytes } from 'node:crypto';
 import type pg from 'pg';
@@ -73,13 +73,13 @@ export async function startRun(pool: pg.Pool, scope: VerifiedScope, input: Start
       if ('field' in checked) return { status: 422, body: { reason: 'invalid_input', field: checked.field } };
       const runId = randomUUID();
       worker = await prepareGraphWorker();
-      const result = await worker.transition(plan.plan, undefined, { kind: 'start', input: checked.input });
+      const result = await worker.transition(plan.plan, undefined, { kind: 'start', input: checked.input, now: await databaseNow(client) });
       const state = graphView(runId, result);
       await client.query('INSERT INTO runs (tenant_id,workspace_id,id,root_id,state,plan_hash,interpreter_version) VALUES ($1,$2,$3,$3,$4,$5,$6)', [scope.tenantId, scope.workspaceId, runId, JSON.stringify(state), input.compiledPlanHash, plan.interpreter_version]);
       await client.query('INSERT INTO execution_authorities (tenant_id,workspace_id,run_id,reference) VALUES ($1,$2,$3,$4)', [scope.tenantId, scope.workspaceId, runId, randomBytes(32).toString('base64url')]);
       await client.query('INSERT INTO start_idempotency (tenant_id,workspace_id,flow_id,key,run_id,request) VALUES ($1,$2,$3,$4,$5,$6)', [...key, runId, request]);
       await saveGraph(client, scope, runId, result.state);
-      await applyTransition(client, scope, { runId, expectedRevision: 0n, state, events: [{ kind: 'run.started', flowRef: input.flowRef }, ...result.events], tasks: graphTasks(result), timers: [], outbox: [], audit: [] }, { async append() {} });
+      await applyTransition(client, scope, { runId, expectedRevision: 0n, state, events: [{ kind: 'run.started', flowRef: input.flowRef }, ...result.events], tasks: graphTasks(result), timers: graphTimers(result), outbox: [], audit: [] }, { async append() {} });
       return { status: 201, body: { runId, acceptance: 'accepted' } };
     }
     if ('graph' in plan.plan) return { status: 422, body: { reason: 'unsupported_version' } };

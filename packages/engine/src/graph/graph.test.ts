@@ -86,7 +86,7 @@ test('publication refuses every unsupported node kind or field and names it', ()
   for (const type of ['wait','approval','map','sub-flow','retryPolicy','timer','unknown']) {
     assert.throws(() => publish(plan({ id: 'bad', type } as unknown as Node)), e => e instanceof DefinitionError && e.reason === 'unsupported_node' && e.node === 'bad');
   }
-  for (const extra of [{ retryPolicy: {} }, { surprise: true }]) assert.throws(() => publish(plan({ ...task('bad'), ...extra })), e => e instanceof DefinitionError && e.node === 'bad');
+  for (const extra of [{ retryPolicy: { maxAttempts: 0 } }, { surprise: true }]) assert.throws(() => publish(plan({ ...task('bad'), ...extra })), e => e instanceof DefinitionError && e.node === 'bad');
   assert.throws(() => publish(plan({ ...task('bad'), taskType: 'llm.batch' } as unknown as Node)), e => e instanceof DefinitionError && e.node === 'bad');
 });
 test('publication refuses duplicate ids, unknown edges, cycles, overlaps, unreachable nodes and expressions', () => {

@@ -1,3 +1,4 @@
+import { graphTimeContract } from '../../test/graph-time-contract.js';
 import { graphContract } from '../../test/graph-contract.js';
 import { authorityContract } from '../../test/runs/authority-contract.js';
 import { claimsContract } from '../../test/runs/claims-contract.js';
@@ -32,11 +33,12 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       await admin.query(`CREATE ROLE ${runtime} LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
       await admin.query(`CREATE DATABASE ${db} OWNER ${owner}`);
       const settings = {...adminSettings,database:db,user:owner,password};
-      assert.equal(await migrate(settings,runtime),5);
+      assert.equal(await migrate(settings,runtime),6);
       assert.equal(await migrate(settings,runtime),0);
       await assert.rejects(migrate({...settings,user:runtime},runtime),/must differ/);
       pool = new pg.Pool({...settings,user:runtime});
       await definitionContract(pool);
+      await t.test('beta durable graph timers, retries, deadlines, restart and competing processes', () => graphTimeContract({...settings,user:runtime}));
       await t.test('beta graph HTTP, claims, restart and parallel process completions', () => graphContract({...settings,user:runtime}));
       await t.test('HTTP publication to terminal without seeded plans, with crash recovery',
         () => publicationContract(pool!, {...settings,user:runtime}));

@@ -35,7 +35,7 @@ test('migration entry point is idempotent, refuses the runtime role, and readine
     // Before migration: PostgreSQL is reachable but the schema is not compatible.
     const before = await postgresDatabaseCheck(pool)();
     assert.deepEqual(before, { reachable: true, runtimeRole: true, schemaCompatible: false });
-    assert.equal(await runMigrationCli(env, l => logs.push(l)), 5);
+    assert.equal(await runMigrationCli(env, l => logs.push(l)), 6);
     const dump = async () => {
       const c = new pg.Client({ ...a, database: db }); await c.connect();
       try { return JSON.stringify([(await c.query("SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema='public' ORDER BY 1,2")).rows,

@@ -1,3 +1,5 @@
+import { duration, MAX_DURATION_MS } from './duration.js';
+import { validateRetryPolicy } from './retry.js';
 import { checkExpression, checkTemplates } from './expressions.js';
 import { TASK_TYPES, type Graph, type InputField, type Node } from './types.js';
 export class GraphDefinitionError extends Error { constructor(readonly node: string) { super('unsupported_node'); } }
@@ -27,9 +29,13 @@ export function validateGraph(raw: unknown): Graph {
     const chain = (n: { next?: string }) => n.next === undefined || text(n.next);
     switch (node.type) {
       case 'task':
-        if (!only(node, [...shared, 'taskType', 'input', 'next']) || !TASK_TYPES.includes(node.taskType) || !chain(node)) fail(node.id);
+        if (!only(node, [...shared, 'taskType', 'input', 'retryPolicy', 'next']) || !TASK_TYPES.includes(node.taskType) || !chain(node)) fail(node.id);
         if (node.taskType !== 'functions.invoke' && node.input !== undefined && (!object(node.input) || Buffer.byteLength(JSON.stringify(node.input)) > 1024 * 1024)) fail(node.id);
-        try { checkTemplates(node.input); } catch { fail(node.id); } break;
+        try { if (node.retryPolicy !== undefined) validateRetryPolicy(node.retryPolicy); checkTemplates(node.input); } catch { fail(node.id); } break;
+      case 'wait':
+        if (!only(node, [...shared, 'duration', 'next']) || !text(node.duration) || !chain(node)) fail(node.id);
+        try { if (node.duration.startsWith('${') && node.duration.endsWith('}')) checkTemplates(node.duration); else duration(node.duration, MAX_DURATION_MS); } catch { fail(node.id); }
+        break;
       case 'sequence': case 'parallel': {
         const children = node.type === 'sequence' ? node.steps : node.branches;
         if (!only(node, [...shared, node.type === 'sequence' ? 'steps' : 'branches', 'next']) || !Array.isArray(children) || !children.length || !children.every(text) || !chain(node) || (node.type === 'parallel' && children.length > 32)) fail(node.id);

@@ -1,5 +1,6 @@
+import { deadlineExpired } from '../graph/timers.js';
 import { prepareGraphWorker, type GraphWorker } from '../graph/host.js';
-import { graphStateId, graphTasks, graphView, saveGraph } from '../graph/persistence.js';
+import { databaseNow, graphStateId, graphTasks, graphTimers, graphView, saveGraph } from '../graph/persistence.js';
 import type { GraphPlan, GraphState } from '../graph/types.js';
 import type pg from 'pg';
 import type { TaskLease } from '../tasks/index.js';
@@ -17,6 +18,8 @@ export interface TaskCompletion {
 }
 export interface Occurrence {
   graphNodeId?: string;
+  attempt?: number;
+  retryPolicy?: import('../graph/types.js').RetryPolicy;
   status: 'ready' | 'done' | 'failed';
   lease?: TaskLease;
   type?: import('../graph/types.js').TaskType;
@@ -44,6 +47,7 @@ export async function completeTask(pool: pg.Pool, scope: VerifiedScope, completi
     const id = JSON.stringify([completion.runId, completion.operationId]);
     const occurrence = (await client.query<{ state: Occurrence }>(
       'SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, id])).rows[0]?.state;
+    if (occurrence?.graphNodeId && await deadlineExpired(client,scope,completion.runId,occurrence.graphNodeId)) return { status: 'stale' };
     if (occurrence?.lease) {
       const valid = await client.query<{ valid: boolean }>('SELECT $1::timestamptz > clock_timestamp() AS valid', [occurrence.lease.until]);
       const attempt = await client.query(`SELECT a.id FROM attempts a JOIN tasks t ON
@@ -61,14 +65,11 @@ export async function completeTask(pool: pg.Pool, scope: VerifiedScope, completi
       const plan = (await client.query<{ plan: GraphPlan }>('SELECT plan FROM pinned_plans WHERE tenant_id=$1 AND workspace_id=$2 AND hash=$3', [scope.tenantId, scope.workspaceId, run.plan_hash])).rows[0]!.plan;
       const prior = (await client.query<{ state: GraphState }>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, graphStateId(completion.runId)])).rows[0]!.state;
       worker = await prepareGraphWorker();
+      const now = await databaseNow(client);
       const result = await worker.transition(plan, prior, completion.result.status === 'completed'
-        ? { kind: 'completed', nodeId: occurrence.graphNodeId ?? completion.operationId, output: completion.result.output }
-        : { kind: 'failed', nodeId: occurrence.graphNodeId ?? completion.operationId });
-      if (completion.result.status === 'failed') {
-        result.state.error = { ...(completion.result.error && typeof completion.result.error === 'object' ? completion.result.error : { reason: completion.result.error }), code: (completion.result.error as { code?: string } | null)?.code ?? 'TASK_FAILED', nodeId: occurrence.graphNodeId ?? completion.operationId };
-        result.events.push({ kind: 'task.failed', nodeId: occurrence.graphNodeId ?? completion.operationId, error: completion.result.error });
-      }
-      const revision = await applyTransition(client, scope, { runId: completion.runId, expectedRevision: BigInt(run.revision), state: graphView(completion.runId, result), events: result.events, tasks: graphTasks(result), timers: [], outbox: [], audit: [] }, { async append() {} });
+        ? { kind: 'completed', nodeId: occurrence.graphNodeId ?? completion.operationId, output: completion.result.output, now }
+        : { kind: 'failed', nodeId: occurrence.graphNodeId ?? completion.operationId, error: completion.result.error, now });
+      const revision = await applyTransition(client, scope, { runId: completion.runId, expectedRevision: BigInt(run.revision), state: graphView(completion.runId, result), events: result.events, tasks: graphTasks(result), timers: graphTimers(result), outbox: [], audit: [] }, { async append() {} });
       await saveGraph(client, scope, completion.runId, result.state);
       await client.query('UPDATE node_occurrences SET state=$5 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, id, JSON.stringify({ ...occurrence, status: completion.result.status === 'completed' ? 'done' : 'failed', result: completion.result })]);
       return { status: 'committed', revision };

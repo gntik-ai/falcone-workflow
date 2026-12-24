@@ -1,4 +1,4 @@
-// Alpha migration entry point: applies migrations 001-005 with the migration role.
+// Alpha migration entry point: applies migrations 001-006 with the migration role.
 // The runtime image/pod never receives these inputs (the runtime loader refuses FW_DB_MIGRATION_*).
 import { pathToFileURL } from 'node:url';
 import { migrate } from '../persistence/migrate.js';

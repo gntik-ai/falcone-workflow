@@ -14,7 +14,7 @@ export interface Transition {
   state: unknown;
   events: readonly unknown[];
   tasks: readonly { operationId: string; occurrence?: unknown }[];
-  timers: readonly { id: string; dueAt: Date }[];
+  timers: readonly { id: string; dueAt: Date; payload?: unknown }[];
   outbox: readonly { id: string; payload: unknown }[];
   audit: readonly { id: string; payload: unknown }[];
 }
@@ -52,7 +52,7 @@ export async function applyTransition(client: pg.PoolClient, scope: VerifiedScop
       [...key, JSON.stringify([change.runId, task.operationId]), task.operationId]);
     }
     for (const timer of change.timers) await client.query(
-      'INSERT INTO timers VALUES ($1,$2,$3,$4,$5)', [...key, timer.id, timer.dueAt]);
+      'INSERT INTO timers (tenant_id,workspace_id,run_id,id,due_at,payload) VALUES ($1,$2,$3,$4,$5,$6)', [...key, timer.id, timer.dueAt, timer.payload === undefined ? null : JSON.stringify(timer.payload)]);
     await outbox.append(client, scope, change.runId, change.outbox);
     for (const audit of change.audit) await client.query(
       'INSERT INTO audit_records (tenant_id,workspace_id,run_id,id,payload) VALUES ($1,$2,$3,$4,$5)', [...key, audit.id, JSON.stringify(audit.payload)]);

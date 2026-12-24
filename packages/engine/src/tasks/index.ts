@@ -1,3 +1,5 @@
+import { deadlineExpired } from '../graph/timers.js';
+import { duration } from '../graph/duration.js';
 import { TASK_LEASE_MS, type TaskType } from '../graph/types.js';
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
@@ -10,7 +12,7 @@ interface ClaimBase extends VerifiedScope {
   input: unknown; expectedRevision: string; fencingToken: string; attemptId: string; leaseUntil: string;
   credential: SecretReference; ambiguous: boolean; authorityReference?: string;
 }
-export type ClaimedTask = ClaimBase & { type: 'functions.invoke'; target: string };
+export type ClaimedTask = ClaimBase & { attempt?: number; nodeId?: string; type: 'functions.invoke'; target: string };
 export type HostedClaimedTask = ClaimBase & { type: Exclude<TaskType, 'functions.invoke'>; nodeId: string; attempt: number };
 export type WorkerClaim = ClaimedTask | HostedClaimedTask;
 export interface ClaimIdentity { runId: string; operationId: string; fencingToken: string; attemptId: string }
@@ -37,6 +39,7 @@ export async function claimTask(pool: pg.Pool, scope: VerifiedScope, options: Cl
       JOIN node_occurrences n ON (n.tenant_id,n.workspace_id,n.id)=(t.tenant_id,t.workspace_id,t.id)
       WHERE r.tenant_id=$1 AND r.workspace_id=$2 AND r.state->>'executionStatus'<>'terminal'
       AND n.state->>'status'='ready' AND n.state->>'type'=ANY($3::text[])
+      AND (n.state->'retryPolicy' IS NULL OR n.state->'lease' IS NULL)
       AND (n.state->'lease' IS NULL OR (n.state->'lease'->>'until')::timestamptz <= clock_timestamp())
       ORDER BY (n.state->>'readyAt')::timestamptz NULLS FIRST,r.id,t.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED`, [scope.tenantId, scope.workspaceId, taskTypes])).rows[0];
     if (!row) return null;
@@ -46,10 +49,12 @@ export async function claimTask(pool: pg.Pool, scope: VerifiedScope, options: Cl
       FROM runs r JOIN node_occurrences n ON (n.tenant_id,n.workspace_id,n.run_id)=(r.tenant_id,r.workspace_id,r.id)
       WHERE r.tenant_id=$1 AND r.workspace_id=$2 AND r.id=$3 AND n.id=$4
       AND r.state->>'executionStatus'<>'terminal' AND n.state->>'status'='ready'
+      AND (n.state->'retryPolicy' IS NULL OR n.state->'lease' IS NULL)
       AND (n.state->'lease' IS NULL OR (n.state->'lease'->>'until')::timestamptz<=clock_timestamp())`,
       [scope.tenantId, scope.workspaceId, row.run_id, JSON.stringify([row.run_id, row.operation_id])])).rows[0];
     if (!current) return null;
     row.state = current.state; row.revision = current.revision;
+    if (row.state.graphNodeId && await deadlineExpired(client,scope,row.run_id,row.state.graphNodeId)) return null;
     const authority = (await client.query<{ reference: string }>(
       'SELECT reference FROM execution_authorities WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND revoked_at IS NULL',
       [scope.tenantId, scope.workspaceId, row.run_id])).rows[0];
@@ -67,10 +72,21 @@ export async function claimTask(pool: pg.Pool, scope: VerifiedScope, options: Cl
     const ambiguous = row.state.lease?.invokeStarted ?? false;
     await client.query(`UPDATE node_occurrences SET state=jsonb_set(state,'{lease}',$5::jsonb)
       WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4`, [...key, JSON.stringify({ token: lease.token, until, invokeStarted: ambiguous })]);
-    const taskIdentity = row.state.type === 'functions.invoke' ? { type: 'functions.invoke' as const, target: row.state.target! } : { type: row.state.type as Exclude<TaskType, 'functions.invoke'>, nodeId: row.state.graphNodeId ?? row.operation_id, attempt: Number(lease.token) };
+    if (row.state.retryPolicy) {
+      // Derive the claim instant from the same DB timestamp that established its lease.
+      const now = Date.parse(until) - TASK_LEASE_MS[row.state.type!];
+      for (const kind of ['startToClose','heartbeat','lease'] as const) {
+        const interval = kind === 'lease' ? TASK_LEASE_MS[row.state.type!] : row.state.retryPolicy.timeouts?.[kind] === undefined ? undefined : duration(row.state.retryPolicy.timeouts[kind]);
+        if (interval === undefined) continue;
+        await client.query(`INSERT INTO timers (tenant_id,workspace_id,run_id,id,due_at,payload) VALUES ($1,$2,$3,$4,$5,$6)`,
+          [scope.tenantId,scope.workspaceId,row.run_id,JSON.stringify([row.operation_id,kind]),new Date(kind === 'lease' ? Date.parse(until) : now + interval),JSON.stringify({nodeId: row.state.graphNodeId,operationId:row.operation_id,kind,token:lease.token})]);
+      }
+    }
+    const taskIdentity = row.state.type === 'functions.invoke' ? { type: 'functions.invoke' as const, target: row.state.target! } : { type: row.state.type as Exclude<TaskType, 'functions.invoke'>, nodeId: row.state.graphNodeId ?? row.operation_id, attempt: row.state.attempt ?? Number(lease.token) };
     return { ...scope, ...taskIdentity, runId: row.run_id, rootRunId, operationId: row.operation_id,
       input: row.state.input,
       expectedRevision: row.revision, fencingToken: lease.token, attemptId, leaseUntil: until,
+      ...(row.state.retryPolicy ? { attempt: row.state.attempt ?? 1, nodeId: row.state.graphNodeId } : {}),
       credential: { name: credential.name, key: credential.key }, ambiguous,
       ...(authority ? { authorityReference: authority.reference } : {}) };
   });
@@ -81,6 +97,8 @@ export async function beginTaskInvoke(pool: pg.Pool, scope: VerifiedScope, claim
   return transaction(pool, scope, async client => {
     const key = [scope.tenantId, scope.workspaceId, claim.runId];
     await client.query('SELECT id FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3 FOR UPDATE', key);
+    const occurrence = (await client.query<{state: Occurrence}>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key,JSON.stringify([claim.runId,claim.operationId])])).rows[0]?.state;
+    if (occurrence?.graphNodeId && await deadlineExpired(client,scope,claim.runId,occurrence.graphNodeId)) return false;
     const result = await client.query(`UPDATE node_occurrences SET state=jsonb_set(state,'{lease,invokeStarted}','true')
       WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4 AND state->>'status'='ready'
       AND state->'lease'->>'token'=$5 AND (state->'lease'->>'until')::timestamptz>clock_timestamp()
@@ -108,7 +126,7 @@ export async function heartbeatTask(pool: pg.Pool, scope: VerifiedScope, claim: 
         WHERE a.tenant_id=$1 AND a.workspace_id=$2 AND a.task_id=$4 AND a.id=$6
         AND a.lease_generation=t.lease_generation AND a.lease_generation::text=$5)`,
       [...key, JSON.stringify([claim.runId, claim.operationId]), claim.fencingToken, claim.attemptId])).rows[0];
-    if (!row) return { accepted: false, cancelRequested: false };
+    if (!row || (row.state.graphNodeId && await deadlineExpired(client,scope,claim.runId,row.state.graphNodeId))) return { accepted: false, cancelRequested: false };
     const renewed = (await client.query<{ until: string }>(`UPDATE node_occurrences SET state=jsonb_set(state,'{lease,until}',
       to_jsonb(clock_timestamp()+$5*interval '1 millisecond'))
       WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4
@@ -116,6 +134,13 @@ export async function heartbeatTask(pool: pg.Pool, scope: VerifiedScope, claim: 
       RETURNING state->'lease'->>'until' AS until`,
       [...key, JSON.stringify([claim.runId, claim.operationId]), TASK_LEASE_MS[row.state.type!]])).rows[0];
     if (!renewed) return { accepted: false, cancelRequested: false };
+    if (row.state.retryPolicy) {
+      await client.query(`UPDATE timers SET due_at=$5 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3
+        AND payload->>'operationId'=$4 AND payload->>'kind'='lease' AND payload->>'token'=$6`, [...key,claim.operationId,renewed.until,claim.fencingToken]);
+      if (row.state.retryPolicy.timeouts?.heartbeat) await client.query(`UPDATE timers SET due_at=clock_timestamp()+$5*interval '1 millisecond'
+        WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND payload->>'operationId'=$4 AND payload->>'kind'='heartbeat' AND payload->>'token'=$6`,
+        [...key,claim.operationId,duration(row.state.retryPolicy.timeouts.heartbeat),claim.fencingToken]);
+    }
     return { accepted: true, leaseUntil: new Date(renewed.until).toISOString(), cancelRequested: false };
   });
 }
