@@ -28,6 +28,7 @@ export function validateGraph(raw: unknown): Graph {
     switch (node.type) {
       case 'task':
         if (!only(node, [...shared, 'taskType', 'input', 'next']) || !TASK_TYPES.includes(node.taskType) || !chain(node)) fail(node.id);
+        if (node.taskType !== 'functions.invoke' && node.input !== undefined && (!object(node.input) || Buffer.byteLength(JSON.stringify(node.input)) > 1024 * 1024)) fail(node.id);
         try { checkTemplates(node.input); } catch { fail(node.id); } break;
       case 'sequence': case 'parallel': {
         const children = node.type === 'sequence' ? node.steps : node.branches;

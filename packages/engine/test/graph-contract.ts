@@ -25,7 +25,7 @@ export async function graphContract(settings: ConnectionSettings): Promise<void>
     const warm = await prepareGraphWorker(); await warm.close();
     server = createServer(createEngineHttpHandler(database, { valid,
       async authenticate(request) { return request.headers['x-test-worker'] ? undefined : scope; },
-      tasks: { alpha: true, async authenticateWorker(request) { return request.headers['x-test-worker'] ? scope : undefined; },
+      tasks: { alpha: true, async authenticateWorker(request) { return request.headers['x-test-worker'] ? { ...scope, ...(request.headers['x-test-worker'] === 'tenant' ? { tenantId: 'other' } : {}), ...(request.headers['x-test-worker'] === 'workspace' ? { workspaceId: 'other' } : {}) } : undefined; },
         async credentialForRun(lineage) { assert.equal(lineage.tenantId, scope.tenantId); assert.equal(lineage.workspaceId, scope.workspaceId); assert.equal(lineage.runId, lineage.rootRunId); return { name: 'test-invoke', key: 'token' }; } },
     }));
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
@@ -138,5 +138,73 @@ export async function graphContract(settings: ConnectionSettings): Promise<void>
     assert.equal((await call('/worker/complete', { ...b, output: 'late' }, true)).body.status, 'stale');
     assert.deepEqual(await call(`/runs/${a.runId}`), before);
     assert.equal((await call('/worker/claim', {}, true)).body, null);
+    // Independent workers poll the same mixed graph and receive only their types.
+    const mixed = await call('/definitions', { flowRef: 'hosted', definitionVersion: '1', definition: { apiVersion: 'v1.0', graph: { nodes: [
+      { id: 'both', type: 'parallel', branches: ['function', 'http'] }, task('function'),
+      { id: 'http', type: 'task', taskType: 'http.request', input: { arbitrary: 'opaque' } },
+    ] } } });
+    assert.equal(mixed.status, 201);
+    const launch = async (idempotencyKey: string) => (await call('/runs', { flowRef: 'hosted', definitionVersion: '1', compiledPlanHash: mixed.body.compiledPlanHash, idempotencyKey })).body.runId;
+    await launch('mixed');
+    const [fn, http] = await Promise.all([call('/worker/claim', {}, true), call('/worker/claim', { taskTypes: ['http.request'] }, true)]);
+    // SKIP LOCKED can miss a locked run; polling again must find its task.
+    const f = fn.body ?? (await call('/worker/claim', {}, true)).body;
+    const h = http.body ?? (await call('/worker/claim', { taskTypes: ['http.request'] }, true)).body;
+    assert.equal(f.type, 'functions.invoke'); assert.equal(h.type, 'http.request');
+    assert.equal(h.nodeId, 'http'); assert.equal(h.attempt, 1); assert.equal(Object.hasOwn(h, 'target'), false);
+    assert.deepEqual(h.input, { arbitrary: 'opaque' }); assert.equal(h.rootRunId, h.runId); assert(h.credential);
+    assert.equal((await call('/worker/claim', { taskTypes: ['unknown'] }, true)).status, 400);
+    for (const identity of [{ ...h, attemptId: 'wrong' }, { ...h, fencingToken: '999' }]) assert.equal((await call('/worker/heartbeat', identity, true)).body.accepted, false);
+    const heartbeat = await call('/worker/heartbeat', h, true);
+    assert.equal(heartbeat.body.accepted, true); assert.equal(heartbeat.body.cancelRequested, false);
+    assert(Date.parse(heartbeat.body.leaseUntil) >= Date.parse(h.leaseUntil));
+    for (const otherScope of [{ ...scope, tenantId: 'other' }, { ...scope, workspaceId: 'other' }]) {
+      const { heartbeatTask } = await import('../src/tasks/index.js');
+      assert.equal((await heartbeatTask(database, otherScope, h)).accepted, false);
+    }
+    for (const other of ['tenant', 'workspace']) {
+      const denied = await fetch(origin + '/worker/heartbeat', { method: 'POST', headers: { 'content-type': 'application/json', 'x-test-worker': other }, body: JSON.stringify(h) });
+      assert.equal((await denied.json() as { accepted: boolean }).accepted, false);
+      const claim = await fetch(origin + '/worker/claim', { method: 'POST', headers: { 'content-type': 'application/json', 'x-test-worker': other }, body: JSON.stringify({ taskTypes: ['http.request'] }) });
+      assert.equal(await claim.json(), null);
+    }
+    assert.equal((await call('/worker/complete', { ...f, output: {} }, true)).body.status, 'committed');
+    const error = { code: 'DOWNSTREAM_BUSY', reason: 'try later', retryable: true };
+    assert.equal((await call('/worker/fail', { ...h, error }, true)).body.status, 'committed');
+    const failedHosted = (await call(`/runs/${h.runId}`)).body;
+    assert.deepEqual(failedHosted.error, { ...error, nodeId: 'http' });
+    await transaction(database, scope, async client => {
+      const events = (await client.query('SELECT payload AS event FROM run_events WHERE run_id=$1', [h.runId])).rows;
+      assert(events.some(row => row.event.error?.code === error.code));
+    });
+    assert.equal((await call('/worker/heartbeat', h, true)).body.accepted, false);
+    // Ready time wins even when run IDs sort in the opposite order.
+    const older = await launch('older'), newer = await launch('newer');
+    await transaction(database, scope, async client => {
+      await client.query("UPDATE node_occurrences SET state=jsonb_set(state,'{readyAt}',to_jsonb('2000-01-01T00:00:00.000Z'::text)) WHERE run_id=$1 AND state->>'type'='http.request'", [older]);
+    });
+    const old = (await call('/worker/claim', { taskTypes: ['http.request'] }, true)).body;
+    assert.equal(old.runId, older);
+    await transaction(database, scope, async client => {
+      await client.query("UPDATE node_occurrences SET state=jsonb_set(state,'{lease,until}',to_jsonb('2000-01-01T00:00:00Z'::text)) WHERE run_id=$1 AND state->>'type'='http.request'", [older]);
+    });
+    assert.equal((await call('/worker/heartbeat', old, true)).body.accepted, false);
+    const reclaimed = (await call('/worker/claim', { taskTypes: ['http.request'] }, true)).body;
+    assert.equal(reclaimed.attempt, 2);
+    assert.equal((await call('/worker/heartbeat', old, true)).body.accepted, false);
+    assert.equal((await call('/worker/complete', { ...reclaimed, output: 'x'.repeat(1024 * 1024) }, true)).body.status, 'committed');
+    assert.equal((await call(`/runs/${older}`)).body.error.code, 'OUTPUT_TOO_LARGE');
+    const next = (await call('/worker/claim', { taskTypes: ['http.request'] }, true)).body;
+    assert.equal(next.runId, newer);
+    await call('/worker/fail', { ...next, error }, true);
+    const llm = await call('/definitions', { flowRef: 'llm', definitionVersion: '1', definition: { apiVersion: 'v1.0', graph: { nodes: [{ id: 'llm', type: 'task', taskType: 'llm.complete', input: {} }] } } });
+    await call('/runs', { flowRef: 'llm', definitionVersion: '1', compiledPlanHash: llm.body.compiledPlanHash, idempotencyKey: 'llm' });
+    const beforeLease = Date.now();
+    const llmClaim = (await call('/worker/claim', { taskTypes: ['llm.complete'] }, true)).body;
+    assert(Date.parse(llmClaim.leaseUntil) >= beforeLease + 119_000);
+    const llmRenewed = (await call('/worker/heartbeat', llmClaim, true)).body;
+    assert(llmRenewed.accepted); assert(Date.parse(llmRenewed.leaseUntil) >= beforeLease + 119_000);
+    await call('/worker/complete', { ...llmClaim, output: {} }, true);
+
   } finally { await stop(); }
 }

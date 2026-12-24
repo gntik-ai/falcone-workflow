@@ -44,7 +44,8 @@ export async function applyTransition(client: pg.PoolClient, scope: VerifiedScop
     await client.query('UPDATE runs SET state=$4, revision=revision+1 WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3', [...key, JSON.stringify(change.state)]);
     for (const task of change.tasks) {
       if (task.occurrence !== undefined) await client.query(
-        'INSERT INTO node_occurrences (tenant_id,workspace_id,run_id,id,state) VALUES ($1,$2,$3,$4,$5)',
+        `INSERT INTO node_occurrences (tenant_id,workspace_id,run_id,id,state)
+         VALUES ($1,$2,$3,$4,$5::jsonb || jsonb_build_object('readyAt',clock_timestamp()))`,
         [...key, JSON.stringify([change.runId, task.operationId]), JSON.stringify(task.occurrence)]);
       await client.query(
       'INSERT INTO tasks (tenant_id,workspace_id,run_id,id,operation_id) VALUES ($1,$2,$3,$4,$5)',
