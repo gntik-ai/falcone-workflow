@@ -19,7 +19,8 @@ export interface Occurrence {
   graphNodeId?: string;
   status: 'ready' | 'done' | 'failed';
   lease?: TaskLease;
-  type?: 'functions.invoke';
+  type?: import('../graph/types.js').TaskType;
+  readyAt?: string;
   target?: string;
   input: unknown;
   remaining: PlanNode[];
@@ -30,6 +31,7 @@ export type CompletionResult = { status: 'committed'; revision: bigint }
 
 /** Internal trusted worker boundary. Scope comes from authenticated run lineage. */
 export async function completeTask(pool: pg.Pool, scope: VerifiedScope, completion: TaskCompletion): Promise<CompletionResult> {
+  if (completion.result.status === 'completed' && Buffer.byteLength(JSON.stringify(completion.result.output) ?? 'null') > 1024 * 1024) completion = { ...completion, result: { status: 'failed', error: { code: 'OUTPUT_TOO_LARGE', reason: 'Task output exceeds 1 MiB', retryable: false } } };
   let worker: GraphWorker | undefined;
   try {
   return await transaction(pool, scope, async client => {
@@ -62,6 +64,10 @@ export async function completeTask(pool: pg.Pool, scope: VerifiedScope, completi
       const result = await worker.transition(plan, prior, completion.result.status === 'completed'
         ? { kind: 'completed', nodeId: occurrence.graphNodeId ?? completion.operationId, output: completion.result.output }
         : { kind: 'failed', nodeId: occurrence.graphNodeId ?? completion.operationId });
+      if (completion.result.status === 'failed') {
+        result.state.error = { ...(completion.result.error && typeof completion.result.error === 'object' ? completion.result.error : { reason: completion.result.error }), code: (completion.result.error as { code?: string } | null)?.code ?? 'TASK_FAILED', nodeId: occurrence.graphNodeId ?? completion.operationId };
+        result.events.push({ kind: 'task.failed', nodeId: occurrence.graphNodeId ?? completion.operationId, error: completion.result.error });
+      }
       const revision = await applyTransition(client, scope, { runId: completion.runId, expectedRevision: BigInt(run.revision), state: graphView(completion.runId, result), events: result.events, tasks: graphTasks(result), timers: [], outbox: [], audit: [] }, { async append() {} });
       await saveGraph(client, scope, completion.runId, result.state);
       await client.query('UPDATE node_occurrences SET state=$5 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, id, JSON.stringify({ ...occurrence, status: completion.result.status === 'completed' ? 'done' : 'failed', result: completion.result })]);

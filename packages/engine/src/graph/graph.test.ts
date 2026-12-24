@@ -87,7 +87,7 @@ test('publication refuses every unsupported node kind or field and names it', ()
     assert.throws(() => publish(plan({ id: 'bad', type } as unknown as Node)), e => e instanceof DefinitionError && e.reason === 'unsupported_node' && e.node === 'bad');
   }
   for (const extra of [{ retryPolicy: {} }, { surprise: true }]) assert.throws(() => publish(plan({ ...task('bad'), ...extra })), e => e instanceof DefinitionError && e.node === 'bad');
-  assert.throws(() => publish(plan({ ...task('bad'), taskType: 'http.request' } as unknown as Node)), e => e instanceof DefinitionError && e.node === 'bad');
+  assert.throws(() => publish(plan({ ...task('bad'), taskType: 'llm.batch' } as unknown as Node)), e => e instanceof DefinitionError && e.node === 'bad');
 });
 test('publication refuses duplicate ids, unknown edges, cycles, overlaps, unreachable nodes and expressions', () => {
   const cases: [GraphPlan, string][] = [
@@ -189,4 +189,13 @@ test('host deadline rejects instead of returning a durable expression failure', 
     t.mock.timers.tick(TRANSITION_MS);
     await rejected;
   } finally { t.mock.timers.reset(); await lease.close(); }
+});
+
+test('hosted task types accept opaque objects and enforce input size and shape', () => {
+  for (const taskType of ['http.request', 'db.query', 'storage.put', 'storage.get', 'events.publish', 'email.send', 'llm.complete'] as const) {
+    const node: Node = { id: 'hosted', type: 'task', taskType, input: { arbitrary: [1, true] } };
+    publish(plan(node));
+    assert.deepEqual(start(plan(node)).commands, [{ kind: 'start_task', taskType, nodeId: 'hosted', input: node.input }]);
+    for (const input of [[], null, 'text', { huge: 'x'.repeat(1024 * 1024) }]) assert.throws(() => publish(plan({ ...node, input })), DefinitionError);
+  }
 });

@@ -91,7 +91,7 @@ export function createHttpTransport(dispatch: (request: ApiRequest, context: imp
         const chunks: Buffer[] = []; let size = 0;
         for await (const chunk of request) {
           const bytes = Buffer.from(chunk); size += bytes.length;
-          if (size > 1024 * 1024) { send({ status: 413, body: { reason: 'invalid_request' } }); return; }
+          if (size > (request.url === '/worker/complete' ? 16 : 1) * 1024 * 1024) { send({ status: 413, body: { reason: 'invalid_request' } }); return; }
           chunks.push(bytes);
         }
         try { body = parseJson(Buffer.concat(chunks).toString('utf8')); }

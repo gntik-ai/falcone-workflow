@@ -1,4 +1,6 @@
-export const TASK_TYPES = ['functions.invoke'] as const;
+export const TASK_LEASE_MS = { 'functions.invoke': 60_000, 'http.request': 60_000, 'db.query': 60_000, 'storage.put': 60_000, 'storage.get': 60_000, 'events.publish': 60_000, 'email.send': 60_000, 'llm.complete': 120_000 } as const;
+export type TaskType = keyof typeof TASK_LEASE_MS;
+export const TASK_TYPES = Object.keys(TASK_LEASE_MS) as TaskType[];
 export type Node = { id: string; name?: string; description?: string } & (
   { type: 'task'; taskType: typeof TASK_TYPES[number]; input?: unknown; next?: string } |
   { type: 'sequence'; steps: string[]; next?: string } |
@@ -12,11 +14,11 @@ export interface GraphState {
   counts?: Record<string, number>;
   input: Record<string, unknown>; nodes: Record<string, { output: unknown }>;
   activations: Record<string, Activation>; status: 'running' | 'succeeded' | 'failed';
-  output?: unknown; error?: { code: 'INVALID_EXPRESSION' | 'TASK_FAILED'; nodeId: string };
+  output?: unknown; error?: { code: string; nodeId: string; reason?: unknown; retryable?: boolean };
 }
 export type GraphEvent = { kind: 'start'; input: Record<string, unknown> } |
   { kind: 'completed'; nodeId: string; output: unknown } | { kind: 'failed'; nodeId: string };
-export type Command = { kind: 'start_task'; taskType: typeof TASK_TYPES[number]; operationId?: string; nodeId: string; target: string; input: unknown } |
+export type Command = { kind: 'start_task'; taskType: typeof TASK_TYPES[number]; operationId?: string; nodeId: string; target?: string; input: unknown } |
   { kind: 'finish'; output: unknown } | { kind: 'fail'; code: string; nodeId: string };
-export interface GraphResult { state: GraphState; commands: Command[]; events: { kind: 'node.started' | 'node.ended'; nodeId: string }[] }
+export interface GraphResult { state: GraphState; commands: Command[]; events: { kind: 'node.started' | 'node.ended' | 'task.failed'; nodeId: string; error?: unknown }[] }
 export interface Evaluation { observe?(event: GraphResult['events'][number]): void; expression(source: string, context: Record<string, unknown>): unknown; value(value: unknown, context: Record<string, unknown>): unknown }
