@@ -14,6 +14,8 @@ export interface AlphaEngineBootstrapOptions {
   workerScope: VerifiedScope;
   invokeRouteSecret: SecretReference;
   valid: ContractValidator;
+  /** Aborted on shutdown: waiting reads answer at once so the server can drain. */
+  signal?: AbortSignal;
 }
 /** #420 can mount this directly as startRuntime's engineApi. No signer or
  * capability-service fallback exists. Trust domains must use distinct callers. */
@@ -31,7 +33,7 @@ export function createAlphaEngineBootstrap(pool: pg.Pool, options: AlphaEngineBo
   } catch { throw new Error('Invalid engine bootstrap'); }
   const scope = { ...options.workerScope }, reference = { ...options.invokeRouteSecret };
   const verifyWorker = createAlphaIdentityVerifier(options.workerIdentity);
-  const publicHandler = createAlphaEngineHttpHandler(pool, { identity: options.facadeIdentity, valid: options.valid });
+  const publicHandler = createAlphaEngineHttpHandler(pool, { identity: options.facadeIdentity, valid: options.valid, ...(options.signal ? { signal: options.signal } : {}) });
   const workerHandler = createHttpTransport(createTaskApi(pool, { alpha: true,
     async authenticate(request: import('node:http').IncomingMessage) {
       const verified = verifyWorker(request);

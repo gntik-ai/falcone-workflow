@@ -11,8 +11,8 @@ import { runtimePool } from '../persistence/index.js';
 import { startRuntime } from '../main.js';
 import { loadContractValidator } from './validator.js';
 
-/** Tables the runtime role must be able to read once migrations 001-006 are applied. */
-export const REQUIRED_RUNTIME_TABLES = ['runs', 'node_occurrences', 'tasks', 'attempts', 'run_events', 'start_idempotency', 'audit_records', 'timers', 'pinned_plans', 'execution_authorities'] as const;
+/** Tables the runtime role must be able to read once migrations 001-007 are applied. */
+export const REQUIRED_RUNTIME_TABLES = ['runs', 'node_occurrences', 'tasks', 'attempts', 'run_events', 'start_idempotency', 'audit_records', 'timers', 'pinned_plans', 'execution_authorities', 'run_control_idempotency'] as const;
 
 /** Ready only after a real round trip to PostgreSQL as the unprivileged runtime role on a migrated schema. */
 export function postgresDatabaseCheck(pool: Pick<pg.Pool, 'query'>): DatabaseCheck {
@@ -54,14 +54,15 @@ export async function main(env: Readonly<Record<string, string | undefined>> = p
   const valid = await loadContractValidator(env.FWA_CONTRACTS_DIR ?? '/app/contracts');
   const pool = runtimePool(poolSettings(config));
   pool.on('error', () => { /* idle client errors must not crash or log connection details */ });
-  const engineApi = createAlphaEngineBootstrap(pool, { ...options, valid });
+  const shutdown = new AbortController();
+  const engineApi = createAlphaEngineBootstrap(pool, { ...options, valid, signal: shutdown.signal });
   const warmed = await prepareGraphWorker();
   await warmed.close();
   const { server } = startRuntime({ env, engineApi, databaseCheck: postgresDatabaseCheck(pool) });
   const stopTimers = startTimerLoop(pool, options.workerScope, () => console.error('TIMER_LOOP_FAILED'));
-  const stop = () => { server.close(() => { void stopTimers().then(() => pool.end()).finally(() => process.exit(0)); }); setTimeout(() => process.exit(0), config.drainTimeoutMs).unref(); };
+  const stop = () => { shutdown.abort(); server.close(() => { void stopTimers().then(() => pool.end()).finally(() => process.exit(0)); }); setTimeout(() => process.exit(0), config.drainTimeoutMs).unref(); };
   process.once('SIGTERM', stop); process.once('SIGINT', stop);
-  return { server, pool, stopTimers };
+  return { server, pool, stopTimers, shutdown };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(error => {

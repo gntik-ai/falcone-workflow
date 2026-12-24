@@ -15,7 +15,11 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
   const state: GraphState = previous ? structuredClone(previous) : { input: event.kind === 'start' ? event.input : {}, nodes: {}, activations: {}, status: 'running' };
   const result: GraphResult = { state, commands: [], events: [] };
   if (state.status !== 'running') return result;
-  const emit = (kind: 'node.started' | 'node.ended', nodeId: string) => { const event = { kind, nodeId }; result.events.push(event); evaluator.observe?.(event); };
+  // The data an occurrence saw is recorded on its own event, so history never depends on the latest state.
+  const emit = (kind: 'node.started' | 'node.ended', nodeId: string, data?: { input?: unknown; output?: unknown }) => {
+    const event: GraphResult['events'][number] = { kind, nodeId, ...(data?.input === undefined ? {} : { input: data.input }), ...(data?.output === undefined ? {} : { output: data.output }) };
+    result.events.push(event); evaluator.observe?.(event); return event;
+  };
   const now = event.now ?? 0;
   const nodes = new Map(plan.graph.nodes.map(n => [n.id, n]));
   // Earlier graph states had no phase; recover active task leaves using the pinned plan.
@@ -26,7 +30,7 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
   let current = event.kind === 'start' ? plan.graph.nodes[0]!.id : event.nodeId;
   const context = (bare = false) => ({ ...(bare ? state.nodes : {}), input: state.input, nodes: state.nodes });
   const end = (activation: Activation) => {
-    activation.done = true; emit('node.ended', activation.id);
+    activation.done = true; emit('node.ended', activation.id, { output: activation.output });
     const node = nodes.get(activation.id)!;
     if ('next' in node && node.next) { start(node.next, activation.parent, activation.output, activation.chainId); return; }
     if (!activation.parent) {
@@ -51,12 +55,13 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
     const node = nodes.get(id)!;
     const activation: Activation = { id, chainId, parent, pending: [], remaining: [], done: false, ...(inherited === undefined ? {} : { output: inherited }) };
     Object.defineProperty(state.activations, id, { value: activation, enumerable: true, writable: true, configurable: true });
-    emit('node.started', id);
+    const started = emit('node.started', id);
     switch (node.type) {
       case 'task': {
         activation.attempt = 1; activation.scheduledAt = now;
         if (node.retryPolicy?.timeouts?.scheduleToClose) activation.deadline = now + duration(node.retryPolicy.timeouts.scheduleToClose);
         dispatch(node, activation); activation.scheduleOperationId = activation.operationId!;
+        if (activation.task?.input !== undefined) started.input = activation.task.input;
         if (activation.deadline !== undefined) timer(activation, 'scheduleToClose', activation.deadline);
         break;
       }

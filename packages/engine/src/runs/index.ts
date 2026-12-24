@@ -34,6 +34,11 @@ export type StartResult = { status: 200 | 201; body: { runId: string; acceptance
   | { status: 422; body: { reason: 'unknown_plan' | 'unsupported_version' | 'invalid_input'; field?: string } };
 
 export async function startRun(pool: pg.Pool, scope: VerifiedScope, input: StartRunRequest): Promise<StartResult> {
+  return createRun(pool, scope, input);
+}
+
+/** Shared by start and rerun. A rerun has no start idempotency record; its key lives with the controls. */
+export async function createRun(pool: pg.Pool, scope: VerifiedScope, input: StartRunRequest, rerunOf?: string, inside?: pg.PoolClient): Promise<StartResult> {
   // Copy only contract fields. Scope is exclusively supplied by the authenticated facade.
   const request = JSON.stringify({ idempotencyKey: input.idempotencyKey, flowRef: input.flowRef,
     definitionVersion: input.definitionVersion, compiledPlanHash: input.compiledPlanHash,
@@ -43,12 +48,14 @@ export async function startRun(pool: pg.Pool, scope: VerifiedScope, input: Start
   input = JSON.parse(request) as StartRunRequest;
   let worker: GraphWorker | undefined;
   try {
-  return await transaction(pool, scope, async client => {
+  const run = (client: pg.PoolClient) => (async (): Promise<StartResult> => {
     const key = [scope.tenantId, scope.workspaceId, input.flowRef, input.idempotencyKey];
     // Serialize the entire scoped key before looking up or creating any rows.
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(key)]);
-    const existing = await client.query<{ run_id: string; same: boolean }>(
-      'SELECT run_id, request=$5::jsonb AS same FROM start_idempotency WHERE tenant_id=$1 AND workspace_id=$2 AND flow_id=$3 AND key=$4', [...key, request]);
+    const existing = rerunOf ? { rows: [] } : await (async () => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(key)]);
+      return client.query<{ run_id: string; same: boolean }>(
+        'SELECT run_id, request=$5::jsonb AS same FROM start_idempotency WHERE tenant_id=$1 AND workspace_id=$2 AND flow_id=$3 AND key=$4', [...key, request]);
+    })();
     if (existing.rows[0]) return existing.rows[0].same
       ? { status: 200, body: { runId: existing.rows[0].run_id, acceptance: 'accepted' } }
       : { status: 409, body: { reason: 'idempotency_conflict' } };
@@ -75,9 +82,9 @@ export async function startRun(pool: pg.Pool, scope: VerifiedScope, input: Start
       worker = await prepareGraphWorker();
       const result = await worker.transition(plan.plan, undefined, { kind: 'start', input: checked.input, now: await databaseNow(client) });
       const state = graphView(runId, result);
-      await client.query('INSERT INTO runs (tenant_id,workspace_id,id,root_id,state,plan_hash,interpreter_version) VALUES ($1,$2,$3,$3,$4,$5,$6)', [scope.tenantId, scope.workspaceId, runId, JSON.stringify(state), input.compiledPlanHash, plan.interpreter_version]);
+      await client.query('INSERT INTO runs (tenant_id,workspace_id,id,root_id,state,plan_hash,interpreter_version,flow_ref,definition_version,rerun_of,request) VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8,$9,$10)', [scope.tenantId, scope.workspaceId, runId, JSON.stringify(state), input.compiledPlanHash, plan.interpreter_version, input.flowRef, plan.definition_version, rerunOf ?? null, request]);
       await client.query('INSERT INTO execution_authorities (tenant_id,workspace_id,run_id,reference) VALUES ($1,$2,$3,$4)', [scope.tenantId, scope.workspaceId, runId, randomBytes(32).toString('base64url')]);
-      await client.query('INSERT INTO start_idempotency (tenant_id,workspace_id,flow_id,key,run_id,request) VALUES ($1,$2,$3,$4,$5,$6)', [...key, runId, request]);
+      if (!rerunOf) await client.query('INSERT INTO start_idempotency (tenant_id,workspace_id,flow_id,key,run_id,request) VALUES ($1,$2,$3,$4,$5,$6)', [...key, runId, request]);
       await saveGraph(client, scope, runId, result.state);
       await applyTransition(client, scope, { runId, expectedRevision: 0n, state, events: [{ kind: 'run.started', flowRef: input.flowRef }, ...result.events], tasks: graphTasks(result), timers: graphTimers(result), outbox: [], audit: [] }, { async append() {} });
       return { status: 201, body: { runId, acceptance: 'accepted' } };
@@ -92,11 +99,11 @@ export async function startRun(pool: pg.Pool, scope: VerifiedScope, input: Start
       return { status: 422, body: { reason: 'unsupported_version' } };
     const runId = randomUUID();
     const state: RunView = { runId, acceptance: 'accepted', executionStatus: 'pending', terminalOutcome: 'none' };
-    await client.query('INSERT INTO runs (tenant_id,workspace_id,id,root_id,state,plan_hash,interpreter_version) VALUES ($1,$2,$3,$3,$4,$5,$6)',
-      [scope.tenantId, scope.workspaceId, runId, JSON.stringify(state), input.compiledPlanHash, plan.interpreter_version]);
+    await client.query('INSERT INTO runs (tenant_id,workspace_id,id,root_id,state,plan_hash,interpreter_version,flow_ref,definition_version,rerun_of,request) VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8,$9,$10)',
+      [scope.tenantId, scope.workspaceId, runId, JSON.stringify(state), input.compiledPlanHash, plan.interpreter_version, input.flowRef, plan.definition_version, rerunOf ?? null, request]);
     await client.query('INSERT INTO execution_authorities (tenant_id,workspace_id,run_id,reference) VALUES ($1,$2,$3,$4)',
       [scope.tenantId, scope.workspaceId, runId, randomBytes(32).toString('base64url')]);
-    await client.query('INSERT INTO start_idempotency (tenant_id,workspace_id,flow_id,key,run_id,request) VALUES ($1,$2,$3,$4,$5,$6)', [...key, runId, request]);
+    if (!rerunOf) await client.query('INSERT INTO start_idempotency (tenant_id,workspace_id,flow_id,key,run_id,request) VALUES ($1,$2,$3,$4,$5,$6)', [...key, runId, request]);
     await applyTransition(client, scope, { runId, expectedRevision: 0n, state,
       events: [{ kind: 'run.started', flowRef: input.flowRef }],
       tasks: alphaPlan.nodes.filter(node => node.dependencies.length === 0).map(node => ({ operationId: node.operationId, occurrence: { status: 'ready', type: node.type, target: node.target, input: node.input?.kind === 'literal' ? node.input.value : null, remaining: alphaPlan.nodes.slice(1) } })),
@@ -105,7 +112,8 @@ export async function startRun(pool: pg.Pool, scope: VerifiedScope, input: Start
       if (records.length) throw new Error('Run start does not publish outbox records');
     } });
     return { status: 201, body: { runId, acceptance: 'accepted' } };
-  });
+  })();
+  return await (inside ? run(inside) : transaction(pool, scope, run));
   } finally { await worker?.close(); }
 }
 
@@ -118,3 +126,4 @@ export async function getRun(pool: pg.Pool, scope: VerifiedScope, runId: string)
 }
 
 export * from './completion.js';
+export * from './controls.js';

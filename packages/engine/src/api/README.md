@@ -127,3 +127,36 @@ installation-wide service credential to Falcone's invoke route; the engine's
 binding is the only per-task gate, and Falcone does not check per task. Close this
 before production (falcone #1533 and client #275), alongside the open security
 qualification question. R3 second review and administrator approval remain required.
+
+## Run history and controls (beta, non-production)
+
+Additive routes, all limited to the verified tenant and workspace; another tenant or a
+sibling workspace gets `404 {"reason":"not_found"}` on every one. Contract:
+`packages/engine-api/openapi/run-controls.yaml` and
+`packages/engine-api/contracts/engine-run-controls-v1/schema.json` (merged into the
+pinned run contract at load time; the pinned alpha files are untouched).
+
+- `GET /runs?flowRef=&status=&limit=&cursor=`: newest first (database creation time, then
+  id), keyset cursor, `limit` at most 200. Items: `runId, flowRef, definitionVersion,
+  status, outcome, startedAt, finishedAt, rerunOf`; never input, output or error.
+- `GET /runs/{id}/events?after=N&limit=M&wait=S&include=data`: `{events, nextAfter,
+  terminal}`. `limit` at most 500, `wait` at most 20 seconds. Each event has `sequence`,
+  `at` (database time; events from before migration 007 have none), `kind` (closed list
+  `EVENT_KINDS`) and, where relevant, `nodeId` and `attempt`. Node input and output are
+  left out unless `include=data`; each is then cut at 16 KiB and the event carries
+  `truncated:true`. `wait` polls with a short transaction per round and holds no database
+  connection while waiting. It ends at the first new event, when the run ends, or when the
+  engine stops (`signal` option of `createEngineHttpHandler`); resume from `nextAfter`.
+- `GET /runs/{id}/nodes`: per plan node `status` (pending, ready, running, waiting, done,
+  failed, skipped, cancelled), `attempt`, `startedAt`, `endedAt`.
+- `POST /runs/{id}/cancel {idempotencyKey, reason?}`: under the run's row lock the run
+  becomes terminal `cancelled`, nothing more is handed out, timers are dropped, a heartbeat
+  answers `cancelRequested:true` and a late completion is `stale`. **Work already sent out
+  is not undone**: a worker already executing a task may still cause its downstream effect;
+  only its result is discarded. A finished run answers `409 already_terminal` with its
+  outcome. The same key repeats the same answer.
+- `POST /runs/{id}/rerun {idempotencyKey}`: a new run of the same pinned plan with the same
+  input, labels and attributes, linked by `rerunOf`. It runs under the caller's present
+  scope and gets its own execution authority, never the old run's. `409 rerun_unavailable`
+  for runs whose start request was not retained (started before migration 007 without a
+  start record).

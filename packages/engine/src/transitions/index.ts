@@ -41,7 +41,9 @@ export async function applyTransition(client: pg.PoolClient, scope: VerifiedScop
     let sequence = BigInt(last.rows[0]!.sequence);
     for (const event of change.events) await client.query(
       'INSERT INTO run_events VALUES ($1,$2,$3,$4,$5)', [...key, String(++sequence), JSON.stringify(event)]);
-    await client.query('UPDATE runs SET state=$4, revision=revision+1 WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3', [...key, JSON.stringify(change.state)]);
+    await client.query(`UPDATE runs SET state=$4, revision=revision+1,
+      finished_at=CASE WHEN $4::jsonb->>'executionStatus'='terminal' THEN COALESCE(finished_at,clock_timestamp()) ELSE finished_at END
+      WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3`, [...key, JSON.stringify(change.state)]);
     for (const task of change.tasks) {
       if (task.occurrence !== undefined) await client.query(
         `INSERT INTO node_occurrences (tenant_id,workspace_id,run_id,id,state)

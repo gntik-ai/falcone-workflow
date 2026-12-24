@@ -96,7 +96,8 @@ export async function claimTask(pool: pg.Pool, scope: VerifiedScope, options: Cl
 export async function beginTaskInvoke(pool: pg.Pool, scope: VerifiedScope, claim: ClaimIdentity): Promise<boolean> {
   return transaction(pool, scope, async client => {
     const key = [scope.tenantId, scope.workspaceId, claim.runId];
-    await client.query('SELECT id FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3 FOR UPDATE', key);
+    const run = (await client.query<{ state: { executionStatus: string } }>('SELECT state FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3 FOR UPDATE', key)).rows[0];
+    if (!run || run.state.executionStatus === 'terminal') return false;
     const occurrence = (await client.query<{state: Occurrence}>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key,JSON.stringify([claim.runId,claim.operationId])])).rows[0]?.state;
     if (occurrence?.graphNodeId && await deadlineExpired(client,scope,claim.runId,occurrence.graphNodeId)) return false;
     const result = await client.query(`UPDATE node_occurrences SET state=jsonb_set(state,'{lease,invokeStarted}','true')
@@ -115,7 +116,13 @@ export async function beginTaskInvoke(pool: pg.Pool, scope: VerifiedScope, claim
 export async function heartbeatTask(pool: pg.Pool, scope: VerifiedScope, claim: ClaimIdentity) {
   return transaction(pool, scope, async client => {
     const key = [scope.tenantId, scope.workspaceId, claim.runId];
-    await client.query('SELECT id FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3 FOR UPDATE', key);
+    const current = (await client.query<{ state: { terminalOutcome: string } }>('SELECT state FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3 FOR UPDATE', key)).rows[0];
+    if (current?.state.terminalOutcome === 'cancelled') {
+      // Cancelled work is not undone; the holder of the lease is told to stop. The same identity checks apply.
+      const held = await client.query(`SELECT 1 FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4 AND state->'lease'->>'token'=$5`,
+        [...key, JSON.stringify([claim.runId, claim.operationId]), claim.fencingToken]);
+      return { accepted: false, cancelRequested: held.rowCount === 1 };
+    }
     const row = (await client.query<{ state: Occurrence }>(`SELECT n.state FROM node_occurrences n
       JOIN runs r ON (r.tenant_id,r.workspace_id,r.id)=(n.tenant_id,n.workspace_id,n.run_id)
       WHERE n.tenant_id=$1 AND n.workspace_id=$2 AND n.run_id=$3 AND n.id=$4

@@ -23,6 +23,7 @@ COPY --from=build /out/ /app/
 # Immutable contract pins and oracle used to validate every request and response.
 COPY packages/engine-api/contracts/engine-definition-v1 /app/contracts/engine-definition-v1
 COPY packages/engine-api/contracts/engine-run-v1 /app/contracts/engine-run-v1
+COPY packages/engine-api/contracts/engine-run-controls-v1 /app/contracts/engine-run-controls-v1
 USER 10001:10001
 EXPOSE 8080
 CMD ["node", "dist/alpha/host.js"]

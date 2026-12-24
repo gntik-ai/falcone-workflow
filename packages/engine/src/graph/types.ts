@@ -23,11 +23,13 @@ export interface Activation {
   task?: Extract<Command, {kind: 'start_task'}>;
   attempt?: number; operationId?: string; phase?: 'task' | 'wait' | 'retry'; nextAt?: number;
   scheduledAt?: number; scheduleOperationId?: string; deadline?: number;
+  /** Closed by a failure elsewhere or by cancellation, never completed. */
+  aborted?: boolean;
 }
 export interface GraphState {
   counts?: Record<string, number>;
   input: Record<string, unknown>; nodes: Record<string, { output: unknown }>;
-  activations: Record<string, Activation>; status: 'running' | 'succeeded' | 'failed';
+  activations: Record<string, Activation>; status: 'running' | 'succeeded' | 'failed' | 'cancelled';
   output?: unknown; error?: { code: string; nodeId: string; reason?: unknown; retryable?: boolean };
 }
 export type GraphEvent = ({ kind: 'start'; input: Record<string, unknown> } |
@@ -35,5 +37,5 @@ export type GraphEvent = ({ kind: 'start'; input: Record<string, unknown> } |
 export type Command = { kind: 'start_task'; taskType: typeof TASK_TYPES[number]; operationId?: string; nodeId: string; target?: string; input: unknown; attempt?: number; retryPolicy?: RetryPolicy } |
   { kind: 'timer'; id: string; dueAt: number; payload: GraphTimer } |
   { kind: 'finish'; output: unknown } | { kind: 'fail'; code: string; nodeId: string };
-export interface GraphResult { state: GraphState; commands: Command[]; events: { kind: 'node.started' | 'node.ended' | 'task.failed' | 'task.scheduled' | 'task.retry_scheduled'; nodeId: string; error?: unknown; attempt?: number; nextAt?: number; operationId?: string }[] }
+export interface GraphResult { state: GraphState; commands: Command[]; events: { kind: 'node.started' | 'node.ended' | 'task.failed' | 'task.scheduled' | 'task.retry_scheduled'; nodeId: string; error?: unknown; attempt?: number; nextAt?: number; operationId?: string; input?: unknown; output?: unknown }[] }
 export interface Evaluation { observe?(event: GraphResult['events'][number]): void; expression(source: string, context: Record<string, unknown>): unknown; value(value: unknown, context: Record<string, unknown>): unknown }
