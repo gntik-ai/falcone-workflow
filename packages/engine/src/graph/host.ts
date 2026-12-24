@@ -8,6 +8,9 @@ export class GraphWorkerError extends Error {
   readonly retryable = true;
   constructor() { super('Graph worker unavailable; retry the request'); }
 }
+export class GraphTransitionError extends Error {
+  constructor() { super('GRAPH_TRANSITION_FAILED'); }
+}
 const idle: Worker[] = [];
 const dead = new WeakSet<Worker>();
 const waiters: (() => void)[] = [];
@@ -21,7 +24,12 @@ async function acquire(): Promise<Worker> {
     }
     if (count < GRAPH_WORKERS) {
       count++;
-      const worker = new Worker(new URL('./worker.js', import.meta.url), { resourceLimits: { maxOldGenerationSizeMb: 128, stackSizeMb: 4 } });
+      let worker: Worker;
+      try {
+        worker = new Worker(new URL('./worker.js', import.meta.url), { resourceLimits: { maxOldGenerationSizeMb: 128, stackSizeMb: 4 } });
+      } catch {
+        count--; waiters.shift()?.(); throw new GraphWorkerError();
+      }
       worker.on('error', () => dead.add(worker));
       worker.on('exit', () => dead.add(worker));
       try {
@@ -55,7 +63,7 @@ export async function prepareGraphWorker(): Promise<GraphWorker> {
       return new Promise<GraphResult>((resolve, reject) => {
         const cleanup = () => { busy = false; clearTimeout(timer); worker.off('message', message); worker.off('error', fail); worker.off('exit', fail); };
         const fail = () => { broken = true; cleanup(); void worker.terminate(); reject(new GraphWorkerError()); };
-        const message = (value: { result?: GraphResult }) => { if (value.result) { cleanup(); resolve(value.result); } };
+        const message = (value: { result?: GraphResult; transitionFailed?: boolean }) => { if (value.transitionFailed) { cleanup(); reject(new GraphTransitionError()); return; } if (value.result) { cleanup(); resolve(value.result); } };
         const timer = setTimeout(fail, TRANSITION_MS);
         worker.on('message', message); worker.once('error', fail); worker.once('exit', fail);
         try { worker.postMessage({ plan, state, event }); } catch { fail(); }

@@ -34,10 +34,16 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       await admin.query(`CREATE ROLE ${runtime} LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
       await admin.query(`CREATE DATABASE ${db} OWNER ${owner}`);
       const settings = {...adminSettings,database:db,user:owner,password};
-      assert.equal(await migrate(settings,runtime),6);
+      assert.equal(await migrate(settings,runtime),7);
       assert.equal(await migrate(settings,runtime),0);
       await assert.rejects(migrate({...settings,user:runtime},runtime),/must differ/);
       pool = new pg.Pool({...settings,user:runtime});
+      const permissions = await pool.query(`SELECT
+        has_function_privilege($1,'public.due_graph_timer_scopes()','EXECUTE') AS runtime,
+        has_function_privilege('pg_signal_backend','public.due_graph_timer_scopes()','EXECUTE') AS unrelated,
+        EXISTS (SELECT 1 FROM pg_proc p, aclexplode(p.proacl) a
+          WHERE p.oid='public.due_graph_timer_scopes()'::regprocedure AND a.grantee=0 AND a.privilege_type='EXECUTE') AS public`,[runtime]);
+      assert.deepEqual(permissions.rows,[{runtime:true,unrelated:false,public:false}]);
       await definitionContract(pool);
       await t.test('hosted worker signed request scopes and cross-tenant fencing', () => hostedWorkerContract(pool!));
       await t.test('beta durable graph timers, retries, deadlines, restart and competing processes', () => graphTimeContract({...settings,user:runtime}));
