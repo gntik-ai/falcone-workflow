@@ -11,6 +11,7 @@ export type StartRunRequest = {
   "compiledPlanHash": string;
   "labels"?: Record<string, string>;
   "attributes"?: Record<string, StartAttribute>;
+  "input"?: Record<string, unknown>;
 };
 
 export type RunReceipt = {
@@ -19,7 +20,8 @@ export type RunReceipt = {
 };
 
 export type StartRejection = {
-  "reason": "unknown_plan" | "unsupported_version";
+  "reason": "unknown_plan" | "unsupported_version" | "invalid_input";
+  "field"?: string;
 };
 
 export type IdempotencyConflict = {

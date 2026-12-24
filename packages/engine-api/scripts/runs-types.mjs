@@ -8,6 +8,7 @@ await SwaggerParser.validate(structuredClone(document), { resolve: { external: f
 // Deliberately support only the schema vocabulary used by this contract. New
 // constructs must gain generation support instead of silently weakening types.
 function type(schema) {
+  if (Object.keys(schema).length === 0) return 'unknown';
   const supported = new Set(['$ref', 'type', 'enum', 'properties', 'required', 'additionalProperties', 'description', 'minLength', 'pattern', 'format', 'x-apiVersion', 'oneOf', 'items', 'minItems']);
   for (const key of Object.keys(schema)) {
     if (!supported.has(key)) throw new Error(`Unsupported generation keyword: ${key}`);

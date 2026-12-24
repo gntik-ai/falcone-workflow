@@ -1,3 +1,4 @@
+import { prepareGraphWorker } from '../graph/host.js';
 // Alpha engine process: runtime config + signed-identity bootstrap + PostgreSQL readiness.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -53,6 +54,8 @@ export async function main(env: Readonly<Record<string, string | undefined>> = p
   const pool = runtimePool(poolSettings(config));
   pool.on('error', () => { /* idle client errors must not crash or log connection details */ });
   const engineApi = createAlphaEngineBootstrap(pool, { ...options, valid });
+  const warmed = await prepareGraphWorker();
+  await warmed.close();
   const { server } = startRuntime({ env, engineApi, databaseCheck: postgresDatabaseCheck(pool) });
   const stop = () => { server.close(() => { void pool.end().finally(() => process.exit(0)); }); setTimeout(() => process.exit(0), config.drainTimeoutMs).unref(); };
   process.once('SIGTERM', stop); process.once('SIGINT', stop);

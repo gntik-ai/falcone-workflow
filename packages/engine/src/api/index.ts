@@ -51,8 +51,11 @@ export function createEngineApi<Context>(pool: pg.Pool, options: {
       result = await getDefinition(pool, scope, { flowRef: segments[2], compiledPlanHash: segments[4] });
       contract = 'definition'; schema = result.status === 200 ? 'Publication' : 'Refusal';
     } else if (request.method === 'POST' && request.path === '/runs') {
-      if (!options.valid('run', 'StartRunRequest', request.body)) return { status: 400, body: { reason: 'invalid_request' } };
+      const checkedBody = request.body && typeof request.body === 'object' && !Array.isArray(request.body) && Object.hasOwn(request.body, 'input')
+        ? { ...request.body, input: {} } : request.body;
+      if (!options.valid('run', 'StartRunRequest', checkedBody)) return { status: 400, body: { reason: 'invalid_request' } };
       result = await startRun(pool, scope, request.body as StartRunRequest);
+      if (result.status === 400) return result;
       contract = 'run'; schema = result.status < 300 ? 'RunReceipt' : result.status === 409 ? 'IdempotencyConflict' : 'StartRejection';
     } else if (request.method === 'GET' && segments.length === 3 && segments[1] === 'runs' && segments[2]) {
       result = await getRun(pool, scope, segments[2]);

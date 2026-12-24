@@ -63,6 +63,9 @@
           "additionalProperties": {
             "$ref": "#/definitions/StartAttribute"
           }
+        },
+        "input": {
+          "type": "object"
         }
       }
     },
@@ -97,8 +100,13 @@
           "type": "string",
           "enum": [
             "unknown_plan",
-            "unsupported_version"
+            "unsupported_version",
+            "invalid_input"
           ]
+        },
+        "field": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },

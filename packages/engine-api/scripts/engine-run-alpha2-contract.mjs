@@ -9,7 +9,7 @@ const bytes = p => readFileSync(new URL(p, root));
 const read = p => JSON.parse(bytes(p));
 const hash = b => createHash('sha256').update(b).digest('hex');
 const manifest = read(base + 'manifest.json');
-assert.equal(hash(bytes(base + 'manifest.json')), '248173577dafc4cdaeb2d8dd14908b264bca6231fc18bc65f943a16b400900eb');
+assert.equal(hash(bytes(base + 'manifest.json')), '87d505ca572874226a9825bf5dac1e30bc8e157735b2ca71701772b85c127b3e');
 function pins(m) {
   assert.equal(m.version, 'v1-alpha2');
   for (const [path, digest] of Object.entries(m.files)) assert.equal(hash(bytes(path)), digest, path);
