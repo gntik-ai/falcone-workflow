@@ -66,7 +66,7 @@ for (const outcome of ['completed', 'failed', 'http404', 'http500', 'disconnect'
   });
 }
 test('invalid or cross-scope tasks refuse before any I/O', async () => {
-  for (const change of [{ type: 'http.request' }, { tenantId: 'another' }, { workspaceId: 'another' }, { credential: null }, { target: '' }, { fencingToken: '0' }, { leaseUntil: 'invalid' }, { input: [] }]) {
+  for (const change of [{ type: 'http.request' }, { tenantId: 'another' }, { workspaceId: 'another' }, { credential: null }, { credential: undefined }, { target: '' }, { fencingToken: '0' }, { leaseUntil: 'invalid' }, { input: [] }]) {
     const { config, calls } = options();
     if ('tenantId' in change || 'workspaceId' in change || 'fencingToken' in change) {
       await assert.rejects(executeTask({ ...task(), ...change }, config), /Execution authorization failed/);
