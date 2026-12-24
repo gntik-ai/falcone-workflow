@@ -33,7 +33,7 @@ function validReportIdentity(value: unknown, scope: VerifiedScope): value is Rep
     typeof value.fencingToken === 'string' && /^[1-9][0-9]*$/.test(value.fencingToken) &&
     typeof value.expectedRevision === 'string' && /^[0-9]+$/.test(value.expectedRevision);
 }
-export function validateTask(value: unknown, scope: VerifiedScope): asserts value is ClaimedTask {
+export function validateTask(value: unknown, scope: VerifiedScope): asserts value is ClaimedTask & { credential: SecretReference } {
   if (!object(value) || value.type !== 'functions.invoke' || !text(scope.tenantId) || !text(scope.workspaceId) ||
     value.tenantId !== scope.tenantId || value.workspaceId !== scope.workspaceId ||
     !['runId', 'rootRunId', 'operationId', 'attemptId'].every(k => text(value[k])) ||

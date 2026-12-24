@@ -43,7 +43,7 @@ export function readAlphaEngineConfig(path: string | undefined): Omit<AlphaEngin
   let parsed: unknown;
   try { parsed = JSON.parse(readFileSync(path, 'utf8')); } catch { throw new Error('ALPHA_CONFIG_INVALID'); }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
-    Object.keys(parsed).sort().join(',') !== 'facadeIdentity,invokeRouteSecret,workerIdentity,workerScope') throw new Error('ALPHA_CONFIG_INVALID');
+    !['facadeIdentity,invokeRouteSecret,workerIdentity,workerScope', 'facadeIdentity,hostedWorkerIdentity,invokeRouteSecret,workerIdentity,workerScope'].includes(Object.keys(parsed).sort().join(','))) throw new Error('ALPHA_CONFIG_INVALID');
   return parsed as Omit<AlphaEngineBootstrapOptions, 'valid'>;
 }
 export async function main(env: Readonly<Record<string, string | undefined>> = process.env) {

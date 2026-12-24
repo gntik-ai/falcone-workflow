@@ -10,7 +10,7 @@ export interface SecretReference { name: string; key: string }
 interface ClaimBase extends VerifiedScope {
   runId: string; rootRunId: string; operationId: string;
   input: unknown; expectedRevision: string; fencingToken: string; attemptId: string; leaseUntil: string;
-  credential: SecretReference; ambiguous: boolean; authorityReference?: string;
+  credential?: SecretReference; ambiguous: boolean; authorityReference?: string;
 }
 export type ClaimedTask = ClaimBase & { attempt?: number; nodeId?: string; type: 'functions.invoke'; target: string };
 export type HostedClaimedTask = ClaimBase & { type: Exclude<TaskType, 'functions.invoke'>; nodeId: string; attempt: number };
@@ -22,6 +22,8 @@ export function lookupTaskType(type: string, alpha: boolean) {
 }
 export interface ClaimOptions {
   alpha: boolean;
+  /** Trusted hosted dispatch omits both invoke credential and authority references. */
+  omitInvokeReferences?: boolean;
   /** Trusted policy lookup from committed lineage, never from task input. No credential values. */
   credentialForRun(lineage: VerifiedScope & { runId: string; rootRunId: string }): Promise<SecretReference>;
 }
@@ -55,12 +57,12 @@ export async function claimTask(pool: pg.Pool, scope: VerifiedScope, options: Cl
     if (!current) return null;
     row.state = current.state; row.revision = current.revision;
     if (row.state.graphNodeId && await deadlineExpired(client,scope,row.run_id,row.state.graphNodeId)) return null;
-    const authority = (await client.query<{ reference: string }>(
+    const authority = options.omitInvokeReferences ? undefined : (await client.query<{ reference: string }>(
       'SELECT reference FROM execution_authorities WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND revoked_at IS NULL',
       [scope.tenantId, scope.workspaceId, row.run_id])).rows[0];
     const rootRunId = row.root_id ?? row.run_id;
-    const credential = await options.credentialForRun({ ...scope, runId: row.run_id, rootRunId });
-    if (!credential || !/^[a-z0-9][a-z0-9.-]{0,252}$/.test(credential.name) || !/^[a-zA-Z0-9._-]+$/.test(credential.key)) throw new Error('Invalid lineage credential reference');
+    const credential = options.omitInvokeReferences ? undefined : await options.credentialForRun({ ...scope, runId: row.run_id, rootRunId });
+    if (!options.omitInvokeReferences && (!credential || !/^[a-z0-9][a-z0-9.-]{0,252}$/.test(credential.name) || !/^[a-zA-Z0-9._-]+$/.test(credential.key))) throw new Error('Invalid lineage credential reference');
     const key = [scope.tenantId, scope.workspaceId, row.run_id, JSON.stringify([row.run_id, row.operation_id])];
     const lease = (await client.query<{ token: string; until: string }>(`UPDATE tasks SET lease_generation=lease_generation+1
       WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4
@@ -87,7 +89,7 @@ export async function claimTask(pool: pg.Pool, scope: VerifiedScope, options: Cl
       input: row.state.input,
       expectedRevision: row.revision, fencingToken: lease.token, attemptId, leaseUntil: until,
       ...(row.state.retryPolicy ? { attempt: row.state.attempt ?? 1, nodeId: row.state.graphNodeId } : {}),
-      credential: { name: credential.name, key: credential.key }, ambiguous,
+      ...(credential ? { credential: { name: credential.name, key: credential.key } } : {}), ambiguous,
       ...(authority ? { authorityReference: authority.reference } : {}) };
   });
 }
