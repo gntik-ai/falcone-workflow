@@ -92,3 +92,9 @@ verification. These tests establish no working HTTP publication, runtime termina
 proof or staging readiness. Deliver contract through review first; runtime proof
 is separate. Revert unused artifacts through review; after adoption retain v1 and
 fix forward without altering stored plans or runs.
+
+Beta graph publication is additive: `{apiVersion: "v1.0", graph: {inputs?, nodes}}`
+uses `beta-graph-v1`. Exactly one of graph or sequence is permitted. Named
+`unsupported_node` refusals may include `node`. The offline compiler covers graph
+structure, CEL parsing and canonical hashes; alpha fixtures remain unchanged.
+See [the graph format and complete example](../../../engine/src/graph/README.md).

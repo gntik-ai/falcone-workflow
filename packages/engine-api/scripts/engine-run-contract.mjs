@@ -8,7 +8,7 @@ const bytes = path => readFileSync(new URL(path, root));
 const read = path => JSON.parse(bytes(path));
 const hash = data => createHash('sha256').update(data).digest('hex');
 const manifest = read(base + 'manifest.json');
-assert.equal(hash(bytes(base + 'manifest.json')), '30171e42b45f39ffc8d358bdc1debaacd27cdc5716bb54637caf389f6ee4e0d4');
+assert.equal(hash(bytes(base + 'manifest.json')), '0ea40039edf50476f9297fc3b030ea099e196c6b55f1bb3e3204ac63e874b20f');
 function pins(m) {
   assert.equal(m.contract, 'ctr-engine-run-api');
   assert.equal(m.version, 'v1');

@@ -117,3 +117,9 @@ identity choices remain blocked at that gate. Merge through normal review, then
 record merged paths, commit, manifest hashes and test output in the Falcone import
 draft. Staging/security qualification is separate. Revert unused artifacts through
 review; after adoption retain pins and fix forward. Never delete plans or run data.
+
+Beta graph starts also accept an optional JSON `input` object, which participates
+in idempotency comparison. The engine applies the graph's input descriptors and
+returns 422 `{reason: "invalid_input", field}` for invalid graph input. Alpha
+sequence starts continue to refuse input. Graph execution internals never appear
+in RunView. See [the graph format](../../../engine/src/graph/README.md).

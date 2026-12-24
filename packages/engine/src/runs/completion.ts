@@ -1,3 +1,6 @@
+import { prepareGraphWorker, type GraphWorker } from '../graph/host.js';
+import { graphStateId, graphTasks, graphView, saveGraph } from '../graph/persistence.js';
+import type { GraphPlan, GraphState } from '../graph/types.js';
 import type pg from 'pg';
 import type { TaskLease } from '../tasks/index.js';
 import { transaction, type VerifiedScope } from '../persistence/index.js';
@@ -13,6 +16,7 @@ export interface TaskCompletion {
   result: { status: 'completed'; output: unknown } | { status: 'failed'; error: unknown };
 }
 export interface Occurrence {
+  graphNodeId?: string;
   status: 'ready' | 'done' | 'failed';
   lease?: TaskLease;
   type?: 'functions.invoke';
@@ -26,11 +30,15 @@ export type CompletionResult = { status: 'committed'; revision: bigint }
 
 /** Internal trusted worker boundary. Scope comes from authenticated run lineage. */
 export async function completeTask(pool: pg.Pool, scope: VerifiedScope, completion: TaskCompletion): Promise<CompletionResult> {
-  return transaction(pool, scope, async client => {
+  let worker: GraphWorker | undefined;
+  try {
+  return await transaction(pool, scope, async client => {
     const key = [scope.tenantId, scope.workspaceId, completion.runId];
-    const run = (await client.query<{ revision: string; state: RunView }>(
-      'SELECT revision,state FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3 FOR UPDATE', key)).rows[0];
+    const run = (await client.query<{ revision: string; state: RunView; interpreter_version: string; plan_hash: string }>(
+      'SELECT revision,state,interpreter_version,plan_hash FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3 FOR UPDATE', key)).rows[0];
     if (!run) return { status: 'not_found' };
+    const graph = run.interpreter_version === 'beta-graph-v1';
+    if (graph && run.state.executionStatus === 'terminal') return { status: 'stale' };
     const id = JSON.stringify([completion.runId, completion.operationId]);
     const occurrence = (await client.query<{ state: Occurrence }>(
       'SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, id])).rows[0]?.state;
@@ -43,10 +51,22 @@ export async function completeTask(pool: pg.Pool, scope: VerifiedScope, completi
         [...key, id, completion.attemptId ?? null, completion.fencingToken ?? null]);
       if (attempt.rowCount !== 1) return { status: 'stale' };
       if (completion.fencingToken !== occurrence.lease.token || !valid.rows[0]!.valid) return { status: 'stale' };
-    } else if (completion.fencingToken !== undefined) return { status: 'stale' };
+    } else if (graph || completion.fencingToken !== undefined) return { status: 'stale' };
     if (occurrence && occurrence.status !== 'ready') return { status: 'duplicate' };
-    if (BigInt(run.revision) !== completion.expectedRevision) return { status: 'stale' };
+    if (!graph && BigInt(run.revision) !== completion.expectedRevision) return { status: 'stale' };
     if (!occurrence || run.state.executionStatus === 'terminal') return { status: 'not_ready' };
+    if (graph) {
+      const plan = (await client.query<{ plan: GraphPlan }>('SELECT plan FROM pinned_plans WHERE tenant_id=$1 AND workspace_id=$2 AND hash=$3', [scope.tenantId, scope.workspaceId, run.plan_hash])).rows[0]!.plan;
+      const prior = (await client.query<{ state: GraphState }>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, graphStateId(completion.runId)])).rows[0]!.state;
+      worker = await prepareGraphWorker();
+      const result = await worker.transition(plan, prior, completion.result.status === 'completed'
+        ? { kind: 'completed', nodeId: occurrence.graphNodeId ?? completion.operationId, output: completion.result.output }
+        : { kind: 'failed', nodeId: occurrence.graphNodeId ?? completion.operationId });
+      const revision = await applyTransition(client, scope, { runId: completion.runId, expectedRevision: BigInt(run.revision), state: graphView(completion.runId, result), events: result.events, tasks: graphTasks(result), timers: [], outbox: [], audit: [] }, { async append() {} });
+      await saveGraph(client, scope, completion.runId, result.state);
+      await client.query('UPDATE node_occurrences SET state=$5 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, id, JSON.stringify({ ...occurrence, status: completion.result.status === 'completed' ? 'done' : 'failed', result: completion.result })]);
+      return { status: 'committed', revision };
+    }
     const result = completion.result;
     const next = result.status === 'completed' ? occurrence.remaining[0] : undefined;
     const state: RunView = { ...run.state, executionStatus: next ? 'running' : 'terminal',
@@ -65,6 +85,7 @@ export async function completeTask(pool: pg.Pool, scope: VerifiedScope, completi
       [...key, id, JSON.stringify({ ...occurrence, status: result.status === 'completed' ? 'done' : 'failed', result })]);
     return { status: 'committed', revision };
   });
+  } finally { await worker?.close(); }
 }
 
 /** Failure shares the same transactional lease and revision checks as completion. */

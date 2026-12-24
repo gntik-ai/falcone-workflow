@@ -9,7 +9,7 @@ const bytes = path => readFileSync(new URL(path, root));
 const read = path => JSON.parse(bytes(path));
 const hash = data => createHash('sha256').update(data).digest('hex');
 const manifest = read(base + 'manifest.json');
-assert.equal(hash(bytes(base + 'manifest.json')), 'ef3ddd626bb73b341bb4e594bd7f7d7c5e875709bdb3756740a0546dfbb62025');
+assert.equal(hash(bytes(base + 'manifest.json')), 'ae35e989da8b4e05e1b6f146a77c118567be382f09c6c6d59f0295abf99316df');
 function pins(m) {
   assert.equal(m.contract, 'ctr-engine-definition-api');
   assert.equal(m.version, 'v1');
@@ -78,3 +78,18 @@ const runSchema=read('packages/engine-api/contracts/engine-run-v1/schema.json');
 const runAjv=new Ajv({strict:false,validateFormats:false}); runAjv.addSchema(runSchema);
 assert.ok(runAjv.validate({$ref:runSchema.$id+'#/definitions/StartRunRequest'}, {flowRef:f.publication.flowRef,definitionVersion:f.publication.definitionVersion,compiledPlanHash:f.publication.compiledPlanHash,idempotencyKey:'publication-proof'}));
 console.log('ctr-engine-definition-api v1: offline schemas, independent fixtures, scoped identity, immutable replay and pins passed');
+// Additive graph publication and named negative controls; alpha fixtures above are unchanged.
+const graphRequest = { flowRef: 'beta', definitionVersion: '1', definition: { apiVersion: 'v1.0', graph: { nodes: [
+  { id: 'both', type: 'parallel', branches: ['a','b'] },
+  { id: 'a', type: 'task', taskType: 'functions.invoke', input: { actionId: 'echo', params: '${input.value}' } },
+  { id: 'b', type: 'task', taskType: 'functions.invoke', input: { actionId: 'echo', params: '${nodes.a.output}' } },
+] } } };
+const graphPublication = compile(f.scope, graphRequest);
+assert.ok(valid('PublishRequest',graphRequest)); assert.ok(valid('Publication',graphPublication));
+assert.equal(graphPublication.plan.interpreterVersion,'beta-graph-v1');
+assert.deepEqual(getOutcome(f.scope,{flowRef:'beta',compiledPlanHash:graphPublication.compiledPlanHash},{scope:f.scope,publication:graphPublication}).body,graphPublication);
+for (const mutate of [r=>r.definition.graph.nodes[1].retryPolicy={},r=>r.definition.graph.nodes[1].input.params='${1 + }',r=>r.definition.graph.nodes[1].next='missing',r=>r.definition.graph.nodes[1].next='a']) {
+  const r=structuredClone(graphRequest); mutate(r);
+  assert.deepEqual(compile(f.scope,r),{reason:'unsupported_node',node:'a'});
+}
+assert.ok(valid('Refusal',{reason:'unsupported_node',node:'a'}));

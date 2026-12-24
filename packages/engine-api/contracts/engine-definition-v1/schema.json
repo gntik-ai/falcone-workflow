@@ -59,24 +59,50 @@
       }
     },
     "Definition": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "apiVersion",
-        "sequence"
-      ],
-      "properties": {
-        "apiVersion": {
-          "const": "v1.0"
-        },
-        "sequence": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "$ref": "#/definitions/Task"
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "apiVersion",
+            "sequence"
+          ],
+          "properties": {
+            "apiVersion": {
+              "const": "v1.0"
+            },
+            "sequence": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/definitions/Task"
+              }
+            }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "apiVersion": {
+              "const": "v1.0"
+            },
+            "graph": {
+              "$ref": "#/definitions/Graph"
+            },
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "apiVersion",
+            "graph"
+          ]
         }
-      }
+      ]
     },
     "PublishRequest": {
       "type": "object",
@@ -179,24 +205,44 @@
       }
     },
     "Plan": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "interpreterVersion",
-        "nodes"
-      ],
-      "properties": {
-        "interpreterVersion": {
-          "const": "alpha-sequence-v1"
-        },
-        "nodes": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "$ref": "#/definitions/PlanNode"
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "interpreterVersion",
+            "nodes"
+          ],
+          "properties": {
+            "interpreterVersion": {
+              "const": "alpha-sequence-v1"
+            },
+            "nodes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/definitions/PlanNode"
+              }
+            }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "interpreterVersion": {
+              "const": "beta-graph-v1"
+            },
+            "graph": {
+              "$ref": "#/definitions/Graph"
+            }
+          },
+          "required": [
+            "interpreterVersion",
+            "graph"
+          ]
         }
-      }
+      ]
     },
     "Publication": {
       "type": "object",
@@ -249,8 +295,225 @@
             "immutable_version_conflict",
             "not_found"
           ]
+        },
+        "node": {
+          "type": "string",
+          "minLength": 1
         }
       }
+    },
+    "GraphInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "string",
+            "number",
+            "boolean",
+            "object",
+            "array"
+          ]
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "default": {},
+        "description": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    "GraphNode": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "type": {
+              "const": "task"
+            },
+            "taskType": {
+              "const": "functions.invoke"
+            },
+            "input": {},
+            "next": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "id",
+            "type",
+            "taskType"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "type": {
+              "const": "sequence"
+            },
+            "steps": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "next": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "id",
+            "type",
+            "steps"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "type": {
+              "const": "parallel"
+            },
+            "branches": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "maxItems": 32
+            },
+            "next": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "id",
+            "type",
+            "branches"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "type": {
+              "const": "branch"
+            },
+            "arms": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "when": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4099
+                  },
+                  "next": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "when",
+                  "next"
+                ]
+              }
+            },
+            "default": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "id",
+            "type",
+            "arms"
+          ]
+        }
+      ]
+    },
+    "Graph": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/GraphInput"
+          }
+        },
+        "nodes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/definitions/GraphNode"
+          }
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "nodes"
+      ]
     }
   }
 }

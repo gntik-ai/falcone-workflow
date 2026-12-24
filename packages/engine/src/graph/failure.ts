@@ -1,0 +1,10 @@
+import type { GraphResult } from './types.js';
+/** All failures discard pending tasks and close every active node in one place. */
+export function settleFailure(result: GraphResult, code: 'INVALID_EXPRESSION' | 'TASK_FAILED', nodeId: string): GraphResult {
+  result.state.status = 'failed'; result.state.error = { code, nodeId };
+  result.commands = [{ kind: 'fail', code, nodeId }];
+  for (const activation of Object.values(result.state.activations)) if (!activation.done) {
+    activation.done = true; result.events.push({ kind: 'node.ended', nodeId: activation.id });
+  }
+  return result;
+}

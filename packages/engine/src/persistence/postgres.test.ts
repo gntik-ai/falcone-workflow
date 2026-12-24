@@ -1,3 +1,4 @@
+import { graphContract } from '../../test/graph-contract.js';
 import { authorityContract } from '../../test/runs/authority-contract.js';
 import { claimsContract } from '../../test/runs/claims-contract.js';
 import { publicationContract } from '../../test/publication-contract.js';
@@ -36,6 +37,7 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       await assert.rejects(migrate({...settings,user:runtime},runtime),/must differ/);
       pool = new pg.Pool({...settings,user:runtime});
       await definitionContract(pool);
+      await t.test('beta graph HTTP, claims, restart and parallel process completions', () => graphContract({...settings,user:runtime}));
       await t.test('HTTP publication to terminal without seeded plans, with crash recovery',
         () => publicationContract(pool!, {...settings,user:runtime}));
       // NON-PRODUCTION outbox boundary fixture: no shared-module durability claim.
