@@ -35,13 +35,21 @@ test('migration entry point is idempotent, refuses the runtime role, and readine
     // Before migration: PostgreSQL is reachable but the schema is not compatible.
     const before = await postgresDatabaseCheck(pool)();
     assert.deepEqual(before, { reachable: true, runtimeRole: true, schemaCompatible: false });
-    assert.equal(await runMigrationCli(env, l => logs.push(l)), 6);
+    assert.equal(await runMigrationCli(env, l => logs.push(l)), 7);
     const dump = async () => {
       const c = new pg.Client({ ...a, database: db }); await c.connect();
       try { return JSON.stringify([(await c.query("SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema='public' ORDER BY 1,2")).rows,
         (await c.query("SELECT version FROM engine_migrations ORDER BY 1")).rows, (await c.query("SELECT tablename, policyname FROM pg_policies ORDER BY 1,2")).rows,
         (await c.query("SELECT grantee, table_name, privilege_type FROM information_schema.role_table_grants WHERE table_schema='public' ORDER BY 1,2,3")).rows]); } finally { await c.end(); }
     };
+    // Removing only migration 007's discovery object must make a 006-era schema unready.
+    const migrationClient = new pg.Client({...a,database:db,user:owner,password});
+    await migrationClient.connect();
+    try {
+      await migrationClient.query('ALTER FUNCTION public.due_graph_timer_scopes() RENAME TO hidden_timer_scopes');
+      assert.equal((await postgresDatabaseCheck(pool)()).schemaCompatible,false);
+      await migrationClient.query('ALTER FUNCTION public.hidden_timer_scopes() RENAME TO due_graph_timer_scopes');
+    } finally { await migrationClient.end(); }
     const first = await dump();
     assert.equal(await runMigrationCli(env, l => logs.push(l)), 0);
     assert.equal(await dump(), first);

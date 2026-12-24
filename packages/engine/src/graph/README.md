@@ -91,7 +91,7 @@ Sequential reuse has distinct durable operation ids.
 The pure `interpret(plan, state, event)` returns state, commands and node start/end
 events. Each node kind has its own module. The host executes the complete
 transition in an exclusive lease from a pool of at most two reusable workers,
-warmed before evaluation (and at deployed engine startup). Alpha starts and
+warmed before evaluation and acquired lazily for live due timers. Alpha starts and
 completions never acquire a graph worker. One 5 second infrastructure deadline
 and one 8 MiB JSON UTF-8 result budget cover all nodes of a transition. A timeout
 or worker crash terminates that worker and throws a retryable infrastructure
@@ -176,12 +176,38 @@ permits **at-least-once effects**, including possible duplicate downstream actio
 Worker-reported `AMBIGUOUS_INVOKE` remains non-retryable. Existing policy-free
 lease recovery retains its original ambiguity marker contract.
 
-The deployed engine role polls each configured authoritative worker scope at most
-every second. It uses PostgreSQL's clock and a partial due index, locks the run
-before taking a timer with `FOR UPDATE SKIP LOCKED`, and atomically consumes the
-timer with state/events/tasks. Competing engines produce one effective firing;
-restart drains overdue rows immediately. Finished-node and obsolete-attempt timers
-are removed. The interpreter receives time only in events and reads no clock.
-Migration 006 is additive; reverting code refuses newly published wait/policy
-plans as `unsupported_node`. This is a staging-only beta, with no production or
-post-deployment image verification claim.
+The deployed engine discovers due workspaces every second through
+`due_graph_timer_scopes()`. Migration 007 grants only the runtime role access to
+this fixed, argument-free security-definer function. Its unprivileged migration
+owner has a SELECT-only timer policy; all tables retain forced RLS, and runtime
+queries still see only their transaction scope. Discovery returns only distinct
+tenant/workspace pairs, with no run identifiers, payloads or counts. The function
+pins its search path and qualifies its table reference.
+
+Each workspace gets at most ten timers per polling turn. A full turn starts the
+next round immediately; only drained rounds sleep for one second. The engine uses
+PostgreSQL's clock, locks the run before the timer with `FOR UPDATE SKIP LOCKED`,
+and prepares a graph worker only after locking live due work. Timer consumption,
+state, events and tasks commit together. Competing engines produce one effective
+firing; restarting loses no committed work. A throwing timer rolls back to a
+savepoint while retaining its locks, then persists its failure count and retry
+time. Pauses grow through 2, 4, 8 and 16 seconds; the fifth failure terminates the
+run with `TIMER_TRANSITION_FAILED`, closes active nodes with lifecycle events,
+retires its timers and fences its tasks. Corrupt graph state uses a minimal
+terminal failed state; if settlement cannot persist, a capped durable pause
+still lets other timers proceed. Worker acquisition failures, lost database
+connections, serialization failures and deadlocks roll back without consuming
+transition tries. Once transition execution starts, worker crashes and timeouts
+count as tries, as do missing plans and permanent database errors while applying
+or saving the result. These failures persist the pause so later timers proceed. Stable `TIMER_TRANSITION_DEFERRED`,
+`TIMER_TRANSITION_FAILED` and `TIMER_LOOP_FAILED` notifications contain no tenant
+data. Other
+timers continue during those pauses. Error text and tenant data are never logged.
+Finished-node and obsolete-attempt timers are removed. The interpreter receives
+time only in events and reads no clock.
+
+Apply additive migration 007 with migrate-cli before starting the new engine;
+readiness requires the discovery function and failure tracking column. Rollback
+uses the previous image and retains the additive schema. Migration 006 introduced
+wait/policy plans; older interpreters refuse these as `unsupported_node`. This is
+a staging-only beta, with no production or post-deployment image verification claim.

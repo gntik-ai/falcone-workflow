@@ -1,5 +1,4 @@
 import { startTimerLoop } from '../graph/timers.js';
-import { prepareGraphWorker } from '../graph/host.js';
 // Alpha engine process: runtime config + signed-identity bootstrap + PostgreSQL readiness.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -11,7 +10,7 @@ import { runtimePool } from '../persistence/index.js';
 import { startRuntime } from '../main.js';
 import { loadContractValidator } from './validator.js';
 
-/** Tables the runtime role must be able to read once migrations 001-006 are applied. */
+/** Tables the runtime role must be able to read once migrations 001-007 are applied. */
 export const REQUIRED_RUNTIME_TABLES = ['runs', 'node_occurrences', 'tasks', 'attempts', 'run_events', 'start_idempotency', 'audit_records', 'timers', 'pinned_plans', 'execution_authorities'] as const;
 
 /** Ready only after a real round trip to PostgreSQL as the unprivileged runtime role on a migrated schema. */
@@ -24,7 +23,7 @@ export function postgresDatabaseCheck(pool: Pick<pg.Pool, 'query'>): DatabaseChe
              OR has_schema_privilege(current_user, 'public', 'CREATE')
              OR has_database_privilege(current_user, current_database(), 'CREATE')) AS role_ok,
         (SELECT bool_and(to_regclass('public.' || t) IS NOT NULL AND has_table_privilege(current_user, 'public.' || t, 'SELECT'))
-           FROM unnest($1::text[]) AS t) AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.timers') AND attname='payload' AND NOT attisdropped) AS schema_ok
+           FROM unnest($1::text[]) AS t) AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.timers') AND attname='payload' AND NOT attisdropped) AND has_function_privilege(current_user, to_regprocedure('public.due_graph_timer_scopes()'), 'EXECUTE') AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.timers') AND attname='failure_count' AND NOT attisdropped) AS schema_ok
         FROM pg_roles r WHERE r.rolname = current_user`, [REQUIRED_RUNTIME_TABLES]);
       row = result.rows[0];
     } catch { return { reachable: false, runtimeRole: false, schemaCompatible: false }; }
@@ -55,10 +54,8 @@ export async function main(env: Readonly<Record<string, string | undefined>> = p
   const pool = runtimePool(poolSettings(config));
   pool.on('error', () => { /* idle client errors must not crash or log connection details */ });
   const engineApi = createAlphaEngineBootstrap(pool, { ...options, valid });
-  const warmed = await prepareGraphWorker();
-  await warmed.close();
   const { server } = startRuntime({ env, engineApi, databaseCheck: postgresDatabaseCheck(pool) });
-  const stopTimers = startTimerLoop(pool, options.workerScope, () => console.error('TIMER_LOOP_FAILED'));
+  const stopTimers = startTimerLoop(pool, code => console.error(code));
   const stop = () => { server.close(() => { void stopTimers().then(() => pool.end()).finally(() => process.exit(0)); }); setTimeout(() => process.exit(0), config.drainTimeoutMs).unref(); };
   process.once('SIGTERM', stop); process.once('SIGINT', stop);
   return { server, pool, stopTimers };

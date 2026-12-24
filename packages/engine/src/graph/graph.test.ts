@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { interpret, type GraphPlan, type GraphResult, type Node } from './index.js';
 import { compileDefinition, DefinitionError, canonical } from '../definitions/index.js';
 import { runInput } from './validate.js';
-import { prepareGraphWorker, GraphWorkerError, TRANSITION_MS } from './host.js';
+import { prepareGraphWorker, GraphWorkerError, GraphTransitionError, TRANSITION_MS } from './host.js';
 import { evaluation, RESULT_BYTES } from './expressions.js';
 const task = (id: string, next?: string, input: unknown = { actionId: 'echo', params: {} }): Node => ({ id, type: 'task', taskType: 'functions.invoke', input, ...(next ? { next } : {}) });
 const plan = (...nodes: Node[]): GraphPlan => ({ interpreterVersion: 'beta-graph-v1', graph: { nodes } });
@@ -169,11 +169,11 @@ test('bare node output aliases are restricted to branch conditions', () => {
   assert.deepEqual(r.commands, [{ kind: 'fail', code: 'INVALID_EXPRESSION', nodeId: 'b' }]);
 });
 
-test('worker crash rejects with a retryable infrastructure error and pool recovers', async () => {
+test('interpreter exceptions are distinguished from worker infrastructure failures', async () => {
   const lease = await prepareGraphWorker();
   try {
     await assert.rejects(lease.transition({ interpreterVersion: 'beta-graph-v1', graph: { nodes: [] } }, undefined, { kind: 'start', input: {} }),
-      e => e instanceof GraphWorkerError && e.retryable);
+      e => e instanceof GraphTransitionError);
   } finally { await lease.close(); }
   const replacement = await prepareGraphWorker();
   try { assert.equal((await replacement.transition(plan(task('a')), undefined, { kind: 'start', input: {} })).state.status, 'running'); }
