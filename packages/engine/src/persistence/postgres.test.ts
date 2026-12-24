@@ -1,3 +1,4 @@
+import { hostedWorkerContract } from '../../test/runs/hosted-worker-contract.js';
 import { graphTimeContract } from '../../test/graph-time-contract.js';
 import { runControlsContract } from '../../test/run-controls-contract.js';
 import { graphContract } from '../../test/graph-contract.js';
@@ -40,6 +41,7 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       await assert.rejects(migrate({...settings,user:runtime},runtime),/must differ/);
       pool = new pg.Pool({...settings,user:runtime});
       await definitionContract(pool);
+      await t.test('hosted worker signed request scopes and cross-tenant fencing', () => hostedWorkerContract(pool!));
       await t.test('beta durable graph timers, retries, deadlines, restart and competing processes', () => graphTimeContract({...settings,user:runtime}));
       await t.test('beta graph HTTP, claims, restart and parallel process completions', () => graphContract({...settings,user:runtime}));
       await t.test('beta run history, list, nodes, cancel and rerun', () => runControlsContract({...settings,user:runtime}));

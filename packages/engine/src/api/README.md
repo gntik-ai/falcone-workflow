@@ -103,7 +103,7 @@ HTTP listener) and `startAlphaEngineHost(pool, options, runtimeOptions)` (the
 existing runtime host plus that listener). #420 imports these directly; no custom
 bootstrap module, signer or unsigned mode is required or provided.
 
-All options are required: `facadeIdentity` and `workerIdentity` each use #434's
+The original options remain required: `facadeIdentity` and `workerIdentity` each use #434's
 `{ issuer, audience, caller, keyId, verificationKey }` Ed25519 public verification
 configuration; their callers must differ. `workerScope` is the installation's
 single `{ tenantId, workspaceId }`. `invokeRouteSecret` is the installation's
@@ -127,6 +127,26 @@ installation-wide service credential to Falcone's invoke route; the engine's
 binding is the only per-task gate, and Falcone does not check per task. Close this
 before production (falcone #1533 and client #275), alongside the open security
 qualification question. R3 second review and administrator approval remain required.
+
+Beta hosted worker identity (#463)
+
+The optional `hostedWorkerIdentity` uses exactly the same five fields and strict
+Ed25519 assertion verification as `workerIdentity`. Its caller and public key
+material must each differ from both `facadeIdentity` and `workerIdentity`, or
+bootstrap refuses startup. The configuration file accepts this optional entry and
+continues to reject unknown entries. Omitting it preserves the existing pinned
+worker behavior.
+
+For `/worker/claim`, `/worker/begin`, `/worker/heartbeat`, `/worker/complete` and
+`/worker/fail`, a hosted assertion authorizes only its signed `tenantId` and
+`workspaceId` for that request, through the existing scoped transactions and RLS.
+Body, path and header values cannot select another scope. Assertions retain the
+exact existing claim set; invoke credential references and other extra claims are
+refused. Hosted claim responses omit both `credential` and `authorityReference`;
+the pinned worker retains both references when available. Hosted identities cannot use `/worker/resolve-authority`; the existing
+worker remains pinned to `workerScope`. Never log assertions or verification keys.
+This is the non-production staging beta boundary; deployment still requires the
+R3 second review and explicit operator approval.
 
 ## Run history and controls (beta, non-production)
 
