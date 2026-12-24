@@ -61,6 +61,12 @@ export async function migrate(settings: ConnectionSettings, runtimeRole: string)
       await client.query('INSERT INTO public.engine_migrations VALUES (5)');
       count++;
     }
+    const timers = await client.query('SELECT version FROM public.engine_migrations WHERE version=6');
+    if (!timers.rowCount) {
+      await client.query(await readFile(new URL('../../migrations/006_graph_timers.sql', import.meta.url), 'utf8').catch(() => readFile(new URL('../../../../migrations/006_graph_timers.sql', import.meta.url), 'utf8')));
+      await client.query('INSERT INTO public.engine_migrations VALUES (6)');
+      count++;
+    }
     await client.query('COMMIT'); return count;
   } catch (error) { await client.query('ROLLBACK'); throw error; }
   finally { await client.end(); }

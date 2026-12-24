@@ -96,17 +96,16 @@ completions never acquire a graph worker. One 5 second infrastructure deadline
 and one 8 MiB JSON UTF-8 result budget cover all nodes of a transition. A timeout
 or worker crash terminates that worker and throws a retryable infrastructure
 error, rolling back the transaction without changing the run. Interpreter
-failures settle activations and discard all pending start-task commands. The first task
+failures settle activations and discard all pending start-task commands. An exhausted or non-retryable task
 failure ends the run; no more tasks are claimed and late completions are stale.
 Graph completions validate the lease/attempt under the run row lock and ignore
 `expectedRevision`; alpha retains revision checking.
 
 Interpreter state is stored in a tenant/workspace/run-scoped internal occurrence
 with id `[runId,null]`, without a task row. Public `RunView` contains no interpreter
-state. Existing tables suffice; there is no migration. Node lifecycle events are
+state. Additive migration 006 adds a nullable timer payload and a partial due index; older timer rows retain their format. Node lifecycle events are
 persisted atomically with state/tasks. Restart recovery requires only PostgreSQL.
-Timers, waits, retries, approvals, maps, subflows and cancellation are not part of
-this interpreter version.
+Approvals, schedules, maps, subflows and cancellation remain outside this beta.
 
 Workers can POST `/worker/claim` with `{ "taskTypes": ["http.request"] }` to
 select known types. Missing `taskTypes` preserves the functions-only claim.
@@ -118,7 +117,71 @@ POST `/worker/heartbeat` with `runId`, `operationId`, `attemptId` and
 `{accepted:true, leaseUntil, cancelRequested:false}`. Lost, completed or foreign
 claims return `accepted:false`. Leases last 60 seconds, or 120 for `llm.complete`.
 POST `/worker/fail` accepts an error with `code`, `reason`, and `retryable`;
-these are persisted in the run and its `task.failed` event. This does not schedule
-retries. Completion output over 1 MiB fails the task with `OUTPUT_TOO_LARGE`.
+these are persisted in the `task.failed` event and, on terminal failure, the run. The optional policy below controls retries. Completion output over 1 MiB fails the task with `OUTPUT_TOO_LARGE`.
 The completion HTTP envelope is bounded at 16 MiB; larger requests are refused
 at the transport boundary.
+
+
+## Durable time and attempts (non-production beta)
+
+A wait node is `{ "id": "pause", "type": "wait", "duration": "PT5M", "next": "send" }`.
+Fixed ISO 8601 weeks, days, hours, minutes and seconds are supported, including
+fractional units and zero. Calendar years/months are refused. A wait may last at
+most 30 days. Literal durations are checked at publication; a single CEL template
+such as `${input.delay}` is checked when the node starts. Invalid dynamic durations
+fail with `INVALID_EXPRESSION` without recording their value. While only waits
+or retry delays remain, `executionStatus` is `waiting`; a ready or claimed task
+in any branch keeps it `running`.
+
+Tasks optionally accept Falcone's `retryPolicy` field:
+
+```json
+{
+  "id": "send", "type": "task", "taskType": "http.request", "input": {},
+  "retryPolicy": {
+    "maxAttempts": 4, "initialInterval": "PT1S", "backoffCoefficient": 2,
+    "maximumInterval": "PT30S", "nonRetryableErrors": ["INVALID_REQUEST"],
+    "timeouts": { "startToClose": "PT20S", "scheduleToClose": "PT5M", "heartbeat": "PT10S" },
+    "retryAmbiguous": false
+  }
+}
+```
+
+`maxAttempts` counts the initial attempt and is limited to 1–20 (default 1).
+Without a policy a task runs once. Omitted interval/coefficient/cap values are
+`PT1S`, 2 and `PT1M`. Retry delay after attempt n is
+`min(initialInterval * backoffCoefficient^(n-1), maximumInterval)`. Evaluated task
+input stays fixed across attempts. Each policy attempt gets a separate durable
+operation key and claim attempt id. Interpreter state and `task.scheduled`,
+`task.failed`, `task.retry_scheduled` events expose attempt numbers; scheduling
+events include the next time as database-clock Unix milliseconds. A sibling that
+finishes while another branch retries keeps its output.
+
+A worker error retries only with `retryable:true`, or with absent `retryable` and
+one of the passing codes `DOWNSTREAM_BUSY`, `RATE_LIMITED`, `SERVICE_UNAVAILABLE`,
+`ECONNRESET`, `ETIMEDOUT`. Explicit false and `nonRetryableErrors` win.
+`AMBIGUOUS_INVOKE` and `AUTHORIZATION_FAILED` never retry, even if explicitly marked
+retryable. Exhaustion retains the worker's final error.
+
+`startToClose` bounds an attempt from its claim, including time before invoke.
+`scheduleToClose` bounds all attempts and backoff from first scheduling, including
+queue time. Heartbeat must be no greater than start-to-close if both are set.
+Heartbeat renewal moves heartbeat and lease deadlines; it never extends either
+close deadline. Expiration fences the lease, persists `TASK_TIMEOUT`, and makes
+late completions, invoke markers and heartbeats stale, even before the next timer
+poll. Only start-to-close timeouts can retry, within the attempt and total limits.
+An expired lease produces `LEASE_EXPIRED`; an invocation that began is retried
+only with `retryAmbiguous:true`. This opt-in uses a new operation key and explicitly
+permits **at-least-once effects**, including possible duplicate downstream actions.
+Worker-reported `AMBIGUOUS_INVOKE` remains non-retryable. Existing policy-free
+lease recovery retains its original ambiguity marker contract.
+
+The deployed engine role polls each configured authoritative worker scope at most
+every second. It uses PostgreSQL's clock and a partial due index, locks the run
+before taking a timer with `FOR UPDATE SKIP LOCKED`, and atomically consumes the
+timer with state/events/tasks. Competing engines produce one effective firing;
+restart drains overdue rows immediately. Finished-node and obsolete-attempt timers
+are removed. The interpreter receives time only in events and reads no clock.
+Migration 006 is additive; reverting code refuses newly published wait/policy
+plans as `unsupported_node`. This is a staging-only beta, with no production or
+post-deployment image verification claim.

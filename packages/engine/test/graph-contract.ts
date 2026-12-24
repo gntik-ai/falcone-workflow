@@ -1,3 +1,4 @@
+import { fireDueTimer } from '../src/graph/timers.js';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
@@ -206,5 +207,25 @@ export async function graphContract(settings: ConnectionSettings): Promise<void>
     assert(llmRenewed.accepted); assert(Date.parse(llmRenewed.leaseUntil) >= beforeLease + 119_000);
     await call('/worker/complete', { ...llmClaim, output: {} }, true);
 
+    // Runtime beta schema overlay accepts timed publications without changing pinned alpha artifacts.
+    const timed = await call('/definitions', {flowRef:'timed',definitionVersion:'1',definition:{apiVersion:'v1.0',graph:{nodes:[
+      {id:'pause',type:'wait',duration:'PT0S',next:'send'},
+      {...task('send'),retryPolicy:{maxAttempts:2,initialInterval:'PT0S',timeouts:{scheduleToClose:'PT30S'}}},
+    ]}}});
+    assert.equal(timed.status,201);
+    assert.equal((await call(`/definitions/timed/plans/${encodeURIComponent(timed.body.compiledPlanHash)}`)).status,200);
+    const timedStart = await call('/runs',{flowRef:'timed',definitionVersion:'1',compiledPlanHash:timed.body.compiledPlanHash,idempotencyKey:'time'});
+    assert.equal(timedStart.status,201);
+    assert.equal((await call(`/runs/${timedStart.body.runId}`)).body.executionStatus,'waiting');
+    assert(await fireDueTimer(database,scope));
+    const timedClaim = (await call('/worker/claim',{},true)).body;
+    assert.equal(timedClaim.attempt,1);
+    await call('/worker/fail',{...timedClaim,error:{code:'DOWNSTREAM_BUSY'}},true);
+    assert.equal((await call(`/runs/${timedStart.body.runId}`)).body.executionStatus,'waiting');
+    assert(await fireDueTimer(database,scope));
+    const timedRetry = (await call('/worker/claim',{},true)).body;
+    assert.equal(timedRetry.attempt,2); assert.notEqual(timedRetry.operationId,timedClaim.operationId);
+    await call('/worker/complete',{...timedRetry,output:'timed success'},true);
+    assert.equal((await call(`/runs/${timedStart.body.runId}`)).body.output,'timed success');
   } finally { await stop(); }
 }
