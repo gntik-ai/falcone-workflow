@@ -36,10 +36,16 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       await admin.query(`CREATE ROLE ${runtime} LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
       await admin.query(`CREATE DATABASE ${db} OWNER ${owner}`);
       const settings = {...adminSettings,database:db,user:owner,password};
-      assert.equal(await migrate(settings,runtime),7);
+      assert.equal(await migrate(settings,runtime),8);
       assert.equal(await migrate(settings,runtime),0);
       await assert.rejects(migrate({...settings,user:runtime},runtime),/must differ/);
       pool = new pg.Pool({...settings,user:runtime});
+      const permissions = await pool.query(`SELECT
+        has_function_privilege($1,'public.due_graph_timer_scopes()','EXECUTE') AS runtime,
+        has_function_privilege('pg_signal_backend','public.due_graph_timer_scopes()','EXECUTE') AS unrelated,
+        EXISTS (SELECT 1 FROM pg_proc p, aclexplode(p.proacl) a
+          WHERE p.oid='public.due_graph_timer_scopes()'::regprocedure AND a.grantee=0 AND a.privilege_type='EXECUTE') AS public`,[runtime]);
+      assert.deepEqual(permissions.rows,[{runtime:true,unrelated:false,public:false}]);
       await definitionContract(pool);
       await t.test('hosted worker signed request scopes and cross-tenant fencing', () => hostedWorkerContract(pool!));
       await t.test('beta durable graph timers, retries, deadlines, restart and competing processes', () => graphTimeContract({...settings,user:runtime}));
@@ -107,7 +113,7 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
   });
 });
 
-test('migration 007 keeps unknown history unknown on a populated pre-007 database', async () => {
+test('migration 008 upgrades a populated version 7 database once and keeps unknown history unknown', async () => {
   const adminSettings = databaseSettings(process.env);
   await withNamespace(clusterApi(),process.env,async()=> {
     const suffix = randomBytes(8).toString('hex');
@@ -118,12 +124,12 @@ test('migration 007 keeps unknown history unknown on a populated pre-007 databas
       for (const role of [owner, runtime]) await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
       await admin.query(`CREATE DATABASE ${db} OWNER ${owner}`);
       const settings = {...adminSettings,database:db,user:owner,password};
-      // Schema as of migration 006, with rows written before 007.
+      // Schema as of migration 007, with rows written before 008.
       const old = new pg.Client(settings); await old.connect();
       const scoped = async (c: pg.Client) => { await c.query("SELECT set_config('fw.tenant','t',false), set_config('fw.workspace','w',false)"); };
       try {
         await old.query('CREATE TABLE public.engine_migrations (version integer PRIMARY KEY)');
-        for (const [version, file] of [[1,'001_initial'],[2,'002_transitions'],[3,'003_run_start'],[4,'004_definition_publication'],[5,'005_execution_authority'],[6,'006_graph_timers']] as const) {
+        for (const [version, file] of [[1,'001_initial'],[2,'002_transitions'],[3,'003_run_start'],[4,'004_definition_publication'],[5,'005_execution_authority'],[6,'006_graph_timers'],[7,'007_timer_dispatch']] as const) {
           await old.query(await readFile(new URL(`../../migrations/${file}.sql`, import.meta.url), 'utf8').catch(() => readFile(new URL(`../../../../migrations/${file}.sql`, import.meta.url), 'utf8')));
           await old.query('INSERT INTO public.engine_migrations VALUES ($1)', [version]);
         }
@@ -134,8 +140,11 @@ test('migration 007 keeps unknown history unknown on a populated pre-007 databas
         }
       } finally { await old.end(); }
       assert.equal(await migrate(settings,runtime),1);
+      assert.equal(await migrate(settings,runtime),0);
       const check = new pg.Client(settings); await check.connect(); await scoped(check);
       try {
+        assert.deepEqual((await check.query('SELECT version FROM engine_migrations ORDER BY version')).rows.map(r => r.version), [1,2,3,4,5,6,7,8]);
+        assert.equal((await check.query("SELECT has_table_privilege($1,'public.run_control_idempotency','SELECT,INSERT') AS ok",[runtime])).rows[0].ok, true);
         assert.equal((await check.query('SELECT count(*)::int AS n FROM runs WHERE created_at IS NOT NULL')).rows[0].n, 0, 'old runs keep no invented start time');
         assert.equal((await check.query('SELECT count(*)::int AS n FROM run_events WHERE at IS NOT NULL')).rows[0].n, 0, 'old events keep no invented time');
         await check.query("INSERT INTO runs (tenant_id,workspace_id,id,state,plan_hash,interpreter_version) VALUES ('t','w','r4','{}','h','v1')");

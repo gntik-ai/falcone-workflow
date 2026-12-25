@@ -4,63 +4,131 @@ import { applyTransition } from '../transitions/index.js';
 import type { Occurrence } from '../runs/completion.js';
 import { prepareGraphWorker } from './host.js';
 import { databaseNow, graphStateId, graphTasks, graphTimers, graphView, saveGraph } from './persistence.js';
-import type { GraphPlan, GraphState, GraphTimer } from './types.js';
+import { settleFailure } from './failure.js';
+import type { GraphPlan, GraphState, GraphTimer, GraphResult } from './types.js';
+
+/** Only connection loss and transaction contention can bypass a durable timer try. */
+function transientDatabaseFailure(error: unknown): boolean {
+  const code = (error as {code?: string} | null)?.code;
+  return typeof code === 'string' && (code.startsWith('08') ||
+    ['40001','40P01','57P01','57P02','57P03','ECONNRESET','ECONNREFUSED','EPIPE','ETIMEDOUT'].includes(code));
+}
 
 /** Lock ordering matches claims/completions: run, then timer. No cross-scope scan. */
-export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope): Promise<boolean> {
-  const worker = await prepareGraphWorker();
+export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope, onError: (code: string) => void = () => {}, prepare = prepareGraphWorker): Promise<boolean> {
+  let worker: Awaited<ReturnType<typeof prepareGraphWorker>> | undefined;
+  let notification: string | undefined;
   try {
-    return await transaction(pool, scope, async client => {
+    const fired = await transaction(pool, scope, async client => {
       const run = (await client.query<{ id: string; revision: string; plan_hash: string }>(`SELECT r.id,r.revision,r.plan_hash FROM timers t
         JOIN runs r ON (t.tenant_id,t.workspace_id,t.run_id)=(r.tenant_id,r.workspace_id,r.id)
-        WHERE t.tenant_id=$1 AND t.workspace_id=$2 AND t.payload IS NOT NULL AND t.due_at<=statement_timestamp()
+        WHERE t.tenant_id=$1 AND t.workspace_id=$2 AND t.payload IS NOT NULL AND t.due_at<=statement_timestamp() AND (t.retry_at IS NULL OR t.retry_at<=statement_timestamp())
         AND r.interpreter_version='beta-graph-v1'
         ORDER BY t.due_at,r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED`, [scope.tenantId, scope.workspaceId])).rows[0];
       if (!run) return false;
       const key = [scope.tenantId, scope.workspaceId, run.id];
-      const row = (await client.query<{ id: string; payload: GraphTimer }>(`SELECT id,payload FROM timers
-        WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND payload IS NOT NULL AND due_at<=statement_timestamp()
+      const row = (await client.query<{ id: string; payload: GraphTimer; failure_count: number }>(`SELECT id,payload,failure_count FROM timers
+        WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND payload IS NOT NULL AND due_at<=statement_timestamp() AND (retry_at IS NULL OR retry_at<=statement_timestamp())
         ORDER BY due_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`, key)).rows[0];
       if (!row) return false;
-      await client.query('DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, row.id]);
-      const prior = (await client.query<{state: GraphState}>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, graphStateId(run.id)])).rows[0]?.state;
-      const timer = row.payload;
-      const activation = prior?.activations[timer.nodeId];
-      if (!prior || prior.status !== 'running' || !activation || activation.done || timer.operationId !== (timer.kind === 'scheduleToClose' ? activation.scheduleOperationId : activation.operationId)) return true;
-      if (!['wait','retry','scheduleToClose'].includes(timer.kind) && activation.phase !== 'task') return true;
-      const id = JSON.stringify([run.id, activation.operationId]);
-      const occurrence = (await client.query<{state: Occurrence}>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key,id])).rows[0]?.state;
-      const now = await databaseNow(client);
-      if (timer.token && (!occurrence?.lease || occurrence.lease.token !== timer.token || occurrence.status !== 'ready')) return true;
-      // A renewal moves the same durable row, so expired lease/heartbeat events cannot survive renewal.
-      if (timer.kind === 'lease' && occurrence?.lease && Date.parse(occurrence.lease.until) > now) return true;
-      const plan = (await client.query<{plan: GraphPlan}>('SELECT plan FROM pinned_plans WHERE tenant_id=$1 AND workspace_id=$2 AND hash=$3', [scope.tenantId,scope.workspaceId,run.plan_hash])).rows[0]!.plan;
-      const error = timer.kind === 'lease' ? { code: 'LEASE_EXPIRED', retryable: true, ambiguous: occurrence?.lease?.invokeStarted ?? false }
-        : { code: 'TASK_TIMEOUT', timeout: timer.kind, retryable: timer.kind === 'startToClose' };
-      const result = await worker.transition(plan, prior, { kind: 'timer', nodeId: timer.nodeId, operationId: timer.operationId, timerKind: timer.kind, now,
-        error });
-      if (occurrence && !['wait','retry'].includes(timer.kind)) {
-        await client.query('UPDATE tasks SET lease_generation=lease_generation+1 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key,id]);
-        await client.query('UPDATE node_occurrences SET state=$5 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4',
-          [...key,id,JSON.stringify({...occurrence,status:'failed',result:{status:'failed',error}})]);
+      await client.query('SAVEPOINT timer_transition');
+      let acquiringWorker = false;
+      try {
+        await client.query('DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, row.id]);
+        const prior = (await client.query<{state: GraphState}>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, graphStateId(run.id)])).rows[0]?.state;
+        const timer = row.payload;
+        const activation = prior?.activations[timer.nodeId];
+        if (!prior || prior.status !== 'running' || !activation || activation.done || timer.operationId !== (timer.kind === 'scheduleToClose' ? activation.scheduleOperationId : activation.operationId)) return true;
+        if (!['wait','retry','scheduleToClose'].includes(timer.kind) && activation.phase !== 'task') return true;
+        const id = JSON.stringify([run.id, activation.operationId]);
+        const occurrence = (await client.query<{state: Occurrence}>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key,id])).rows[0]?.state;
+        const now = await databaseNow(client);
+        if (timer.token && (!occurrence?.lease || occurrence.lease.token !== timer.token || occurrence.status !== 'ready')) return true;
+        // A renewal moves the same durable row, so expired lease/heartbeat events cannot survive renewal.
+        if (timer.kind === 'lease' && occurrence?.lease && Date.parse(occurrence.lease.until) > now) return true;
+        const plan = (await client.query<{plan: GraphPlan}>('SELECT plan FROM pinned_plans WHERE tenant_id=$1 AND workspace_id=$2 AND hash=$3', [scope.tenantId,scope.workspaceId,run.plan_hash])).rows[0]!.plan;
+        const error = timer.kind === 'lease' ? { code: 'LEASE_EXPIRED', retryable: true, ambiguous: occurrence?.lease?.invokeStarted ?? false }
+          : { code: 'TASK_TIMEOUT', timeout: timer.kind, retryable: timer.kind === 'startToClose' };
+        acquiringWorker = true;
+        worker = await prepare();
+        acquiringWorker = false;
+        const result = await worker.transition(plan, prior, { kind: 'timer', nodeId: timer.nodeId, operationId: timer.operationId, timerKind: timer.kind, now,
+          error });
+        if (occurrence && !['wait','retry'].includes(timer.kind)) {
+          await client.query('UPDATE tasks SET lease_generation=lease_generation+1 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key,id]);
+          await client.query('UPDATE node_occurrences SET state=$5 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4',
+            [...key,id,JSON.stringify({...occurrence,status:'failed',result:{status:'failed',error}})]);
+        }
+        await applyTransition(client, scope, {runId: run.id, expectedRevision: BigInt(run.revision), state: graphView(run.id,result), events: result.events, tasks: graphTasks(result), timers: graphTimers(result), outbox: [], audit: []}, {async append() {}});
+        await saveGraph(client,scope,run.id,result.state);
+        return true;
+      } catch (error) {
+        // Acquisition has not started a transition. All other timer failures count,
+        // including worker crashes/timeouts and permanent result persistence errors.
+        if (acquiringWorker || transientDatabaseFailure(error)) throw error;
+        await client.query('ROLLBACK TO SAVEPOINT timer_transition');
+        const failures = row.failure_count + 1;
+        let gaveUp = false;
+        if (failures >= 5) {
+          await client.query('SAVEPOINT timer_settlement');
+          try {
+            const prior = (await client.query<{state: GraphState}>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key,graphStateId(run.id)])).rows[0]?.state;
+            let result: GraphResult;
+            try {
+              if (!prior) throw new Error('missing state');
+              result = settleFailure({state:prior,commands:[],events:[{kind:'task.failed',nodeId:row.payload.nodeId,error:{code:'TIMER_TRANSITION_FAILED'}}]},'TIMER_TRANSITION_FAILED',row.payload.nodeId);
+              graphView(run.id,result);
+            } catch {
+              // Last resort: do not depend on any fields of malformed stored state.
+              result = settleFailure({state:{status:'running',input:{},nodes:{},activations:{}},commands:[],events:[]},'TIMER_TRANSITION_FAILED',row.payload.nodeId);
+              result.events.push({kind:'task.failed',nodeId:row.payload.nodeId,error:{code:'TIMER_TRANSITION_FAILED'}});
+            }
+            await applyTransition(client,scope,{runId:run.id,expectedRevision:BigInt(run.revision),state:graphView(run.id,result),events:result.events,tasks:[],timers:[],outbox:[],audit:[]},{async append() {}});
+            await saveGraph(client,scope,run.id,result.state);
+            await client.query('DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3',key);
+            await client.query('UPDATE tasks SET lease_generation=lease_generation+1 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3',key);
+            gaveUp = true;
+          } catch {
+            await client.query('ROLLBACK TO SAVEPOINT timer_settlement');
+          }
+        }
+        if (!gaveUp) {
+          await client.query(`UPDATE timers SET failure_count=$5, retry_at=clock_timestamp()+($6 * interval '1 second')
+            WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4`, [...key,row.id,failures,2 ** Math.min(failures, 10)]);
+        }
+        notification = gaveUp ? 'TIMER_TRANSITION_FAILED' : 'TIMER_TRANSITION_DEFERRED';
+        return true;
       }
-      await applyTransition(client, scope, {runId: run.id, expectedRevision: BigInt(run.revision), state: graphView(run.id,result), events: result.events, tasks: graphTasks(result), timers: graphTimers(result), outbox: [], audit: []}, {async append() {}});
-      await saveGraph(client,scope,run.id,result.state);
-      return true;
     });
-  } finally { await worker.close(); }
+    if (notification) onError(notification);
+    return fired;
+  } finally { await worker?.close(); }
 }
 
-/** Serial bounded batches; overdue rows drain immediately, idle polling never exceeds 1s. */
-export function startTimerLoop(pool: pg.Pool, scope: VerifiedScope, onError: () => void = () => {}) {
+/** Each discovered workspace receives a bounded turn. Discovery exposes only scope identifiers. */
+export function startTimerLoop(pool: pg.Pool, onError?: (code: string) => void): () => Promise<void>;
+/** @deprecated Compatibility with #456 only: the scope is ignored; the loop serves all workspaces. */
+export function startTimerLoop(pool: pg.Pool, scope: VerifiedScope, onError?: (code: string) => void): () => Promise<void>;
+export function startTimerLoop(pool: pg.Pool, scopeOrError?: VerifiedScope | ((code: string) => void), legacyError?: (code: string) => void) {
+  const onError = typeof scopeOrError === 'function' ? scopeOrError : legacyError ?? (() => {});
   let stopped = false;
   let pending: ReturnType<typeof setTimeout> | undefined;
   let active: Promise<void> = Promise.resolve();
   const tick = async () => {
-    let exhausted = true;
-    try { for (let i=0; i<100 && !stopped; i++) if (!await fireDueTimer(pool,scope)) { exhausted = false; break; } }
-    catch { exhausted = false; onError(); }
-    if (!stopped) pending = setTimeout(() => { active = tick(); }, exhausted ? 0 : 1000);
+    let fullTurn = false;
+    try {
+      const scopes = (await pool.query<{tenant_id:string;workspace_id:string}>('SELECT * FROM public.due_graph_timer_scopes() ORDER BY tenant_id,workspace_id')).rows;
+      for (const row of scopes) {
+        if (stopped) break;
+        try {
+          for (let i=0;i<10 && !stopped;i++) {
+            if (!await fireDueTimer(pool,{tenantId:row.tenant_id,workspaceId:row.workspace_id},onError)) break;
+            if (i === 9) fullTurn = true;
+          }
+        } catch { onError('TIMER_LOOP_FAILED'); }
+      }
+    } catch { onError('TIMER_LOOP_FAILED'); }
+    if (!stopped) pending = setTimeout(() => { active = tick(); }, fullTurn ? 0 : 1000);
   };
   active = tick();
   return async () => { stopped = true; clearTimeout(pending); await active; };

@@ -67,12 +67,18 @@ export async function migrate(settings: ConnectionSettings, runtimeRole: string)
       await client.query('INSERT INTO public.engine_migrations VALUES (6)');
       count++;
     }
-    const controls = await client.query('SELECT version FROM public.engine_migrations WHERE version=7');
+    if (!(await client.query('SELECT version FROM public.engine_migrations WHERE version=7')).rowCount) {
+      await client.query(await readFile(new URL('../../migrations/007_timer_dispatch.sql', import.meta.url), 'utf8').catch(() => readFile(new URL('../../../../migrations/007_timer_dispatch.sql', import.meta.url), 'utf8')));
+      await client.query(`GRANT EXECUTE ON FUNCTION public.due_graph_timer_scopes() TO "${runtimeRole.replaceAll('"', '""')}"`);
+      await client.query('INSERT INTO public.engine_migrations VALUES (7)');
+      count++;
+    }
+    const controls = await client.query('SELECT version FROM public.engine_migrations WHERE version=8');
     if (!controls.rowCount) {
-      await client.query(await readFile(new URL('../../migrations/007_run_controls.sql', import.meta.url), 'utf8').catch(() => readFile(new URL('../../../../migrations/007_run_controls.sql', import.meta.url), 'utf8')));
+      await client.query(await readFile(new URL('../../migrations/008_run_controls.sql', import.meta.url), 'utf8').catch(() => readFile(new URL('../../../../migrations/008_run_controls.sql', import.meta.url), 'utf8')));
       const role = '"' + runtimeRole.replaceAll('"', '""') + '"';
       await client.query(`GRANT SELECT, INSERT ON run_control_idempotency TO ${role}`);
-      await client.query('INSERT INTO public.engine_migrations VALUES (7)');
+      await client.query('INSERT INTO public.engine_migrations VALUES (8)');
       count++;
     }
     await client.query('COMMIT'); return count;

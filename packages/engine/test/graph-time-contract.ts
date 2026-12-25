@@ -7,11 +7,13 @@ import { getRun, startRun, completeTask, failTask } from '../src/runs/index.js';
 import { claimTask, beginTaskInvoke, heartbeatTask, type HostedClaimedTask } from '../src/tasks/index.js';
 import { transaction, type ConnectionSettings } from '../src/persistence/index.js';
 import { fireDueTimer, startTimerLoop } from '../src/graph/timers.js';
+import { GraphWorkerError } from '../src/graph/host.js';
+import { graphStateId } from '../src/graph/persistence.js';
 import type { Node, RetryPolicy } from '../src/graph/types.js';
 
 /** No skips: exercises the migrated schema and unprivileged runtime role. */
 export async function graphTimeContract(settings: ConnectionSettings) {
-  const scope = {tenantId:'graph-time',workspaceId:'w',actorSubject:'test'};
+  let scope = {tenantId:'graph-time',workspaceId:'w',actorSubject:'test'};
   let pool = new pg.Pool(settings);
   let flow = 0;
   const launch = async (...nodes: Node[]) => {
@@ -33,6 +35,180 @@ export async function graphTimeContract(settings: ConnectionSettings) {
   const drain = async () => {for (let i=0;i<100;i++) if (!await fireDueTimer(pool,scope)) return; throw new Error('timer drain did not settle');};
   const pause = async () => { await pool.query('SELECT pg_sleep(0.15)'); };
   try {
+    // A real idle database never obtains a worker. Infrastructure errors preserve tries.
+    let prepared = 0;
+    assert.equal(await fireDueTimer(pool,scope,undefined,async () => { prepared++; throw new GraphWorkerError(); }),false);
+    assert.equal(prepared,0);
+    const infrastructure = await launch({id:'a',type:'wait',duration:'PT0S'});
+    for (const error of [new GraphWorkerError(),Object.assign(new Error('deadlock'),{code:'40P01'})]) {
+      await assert.rejects(fireDueTimer(pool,scope,undefined,async () => { throw error; }));
+      if (!(error instanceof GraphWorkerError)) await assert.rejects(fireDueTimer(pool,scope,undefined,async () => ({async transition() {throw error;},async close() {}})));
+      await transaction(pool,scope,async c => {
+        assert.deepEqual((await c.query('SELECT failure_count,retry_at FROM timers WHERE run_id=$1',[infrastructure])).rows,[{failure_count:0,retry_at:null}]);
+      });
+    }
+    // A real PostgreSQL transaction error after evaluation also rolls back the try.
+    const databaseFailurePool = new Proxy(pool,{get(target,key) {
+      if (key === 'connect') return async () => {
+        const client = await target.connect();
+        return new Proxy(client,{get(c,field) {
+          if (field === 'query') return (sql: string, values?: unknown[]) => {
+            if (sql.startsWith('UPDATE runs SET state=')) return c.query("DO $$ BEGIN RAISE EXCEPTION USING ERRCODE='40P01', MESSAGE='test deadlock'; END $$");
+            return c.query(sql,values);
+          };
+          const value = Reflect.get(c,field);
+          return typeof value === 'function' ? value.bind(c) : value;
+        }});
+      };
+      const value = Reflect.get(target,key);
+      return typeof value === 'function' ? value.bind(target) : value;
+    }});
+    await assert.rejects(fireDueTimer(databaseFailurePool,scope),{code:'40P01'});
+    await transaction(pool,scope,async c => {
+      assert.deepEqual((await c.query('SELECT failure_count,retry_at FROM timers WHERE run_id=$1',[infrastructure])).rows,[{failure_count:0,retry_at:null}]);
+    });
+    await drain(); assert.equal((await view(infrastructure)).terminalOutcome,'succeeded');
+    // Corrupt stored state on the last try cannot obstruct a healthy timer.
+    const corrupt = await launch({id:'a',type:'wait',duration:'PT0S'});
+    const afterCorrupt = await launch({id:'a',type:'wait',duration:'PT0S'});
+    await transaction(pool,scope,async c => {
+      await c.query("UPDATE node_occurrences SET state=state-'activations' WHERE run_id=$1 AND id=$2",[corrupt,graphStateId(corrupt)]);
+      await c.query('UPDATE timers SET failure_count=4 WHERE run_id=$1',[corrupt]);
+    });
+    const notices: string[] = [];
+    assert(await fireDueTimer(pool,scope,code => notices.push(code)));
+    assert.deepEqual(notices,['TIMER_TRANSITION_FAILED']);
+    assert.equal((await view(corrupt)).terminalOutcome,'failed');
+    await drain(); assert.equal((await view(afterCorrupt)).terminalOutcome,'succeeded');
+    // Even a database refusal of terminal settlement leaves a durable later retry.
+    const blockedSettlement = await launch({id:'a',type:'wait',duration:'PT0S'});
+    const besideSettlement = await launch({id:'a',type:'wait',duration:'PT0S'});
+    await transaction(pool,scope,async c => {
+      await c.query("UPDATE node_occurrences SET state=state-'activations' WHERE id=$1",[graphStateId(blockedSettlement)]);
+      await c.query('UPDATE timers SET failure_count=4 WHERE run_id=$1',[blockedSettlement]);
+    });
+    assert(await fireDueTimer(databaseFailurePool,scope,code => notices.push(code)));
+    assert.equal(notices.at(-1),'TIMER_TRANSITION_DEFERRED');
+    await transaction(pool,scope,async c => {
+      assert.deepEqual((await c.query('SELECT failure_count,retry_at>clock_timestamp() AS deferred FROM timers WHERE run_id=$1',[blockedSettlement])).rows,[{failure_count:5,deferred:true}]);
+    });
+    await drain(); assert.equal((await view(besideSettlement)).terminalOutcome,'succeeded');
+    await transaction(pool,scope,async c => {await c.query("UPDATE timers SET retry_at='2000-01-01' WHERE run_id=$1",[blockedSettlement]);});
+    await drain(); assert.equal((await view(blockedSettlement)).terminalOutcome,'failed');
+    // Permanent result persistence failures and worker crashes both consume tries.
+    for (const kind of ['database','worker'] as const) {
+      const originalScope = scope;
+      const broken = await launch({id:'a',type:'wait',duration:'PT0S',next:'b'},
+        {id:'b',type:'task',taskType:'http.request',input:{v:'${"\\u0000"}'}});
+      const healthy = await launch({id:'a',type:'wait',duration:'PT0S'});
+      scope = {...scope,tenantId:`timer-failure-${kind}`,workspaceId:'other'};
+      const otherScope = scope;
+      const other = await launch({id:'a',type:'wait',duration:'PT0S'});
+      scope = originalScope;
+      const fireBroken = () => kind === 'database' ? fireDueTimer(pool,scope) :
+        fireDueTimer(pool,scope,undefined,async () => ({async transition() {throw new GraphWorkerError();},async close() {}}));
+      let previousPause = 0;
+      for (let attempt=1;attempt<=5;attempt++) {
+        assert(await fireBroken());
+        if (attempt === 5) break;
+        await transaction(pool,scope,async c => {
+          const row = (await c.query('SELECT failure_count,extract(epoch FROM retry_at-clock_timestamp())::float AS pause FROM timers WHERE run_id=$1',[broken])).rows[0];
+          assert.equal(row.failure_count,attempt);
+          assert(row.pause > previousPause);
+          previousPause = row.pause;
+        });
+        if (attempt === 1) {
+          await drain();
+          assert.equal((await view(healthy)).terminalOutcome,'succeeded');
+          scope = otherScope;
+          await drain();
+          assert.equal((await view(other)).terminalOutcome,'succeeded');
+          scope = originalScope;
+          // Reconnect between tries: the retry state belongs to PostgreSQL.
+          await pool.end(); pool = new pg.Pool(settings);
+        }
+        await transaction(pool,scope,async c => {await c.query("UPDATE timers SET retry_at='2000-01-01' WHERE run_id=$1",[broken]);});
+      }
+      assert.equal((await view(broken)).terminalOutcome,'failed');
+      assert.equal(((await view(broken)).error as {code:string}).code,'TIMER_TRANSITION_FAILED');
+    }
+    // A poisoned transition is durably deferred while both tenants continue.
+    const firstScope = scope;
+    const broken = await launch({id:'p',type:'parallel',branches:['a','b']},{id:'a',type:'wait',duration:'PT0S'},{id:'b',type:'wait',duration:'PT0S'});
+    await transaction(pool,scope,async c => {
+      // Deliberately corrupt a fixture plan so the worker transition always throws.
+      await c.query(`INSERT INTO pinned_plans (tenant_id,workspace_id,flow_id,hash,definition_version,interpreter_version,plan)
+        VALUES ($1,$2,'poison','poison-timer-plan','1','beta-graph-v1','{}')`,[scope.tenantId,scope.workspaceId]);
+      await c.query("UPDATE runs SET plan_hash='poison-timer-plan' WHERE id=$1",[broken]);
+    });
+    const healthy = await launch({id:'a',type:'wait',duration:'PT0S'});
+    scope = {...scope,tenantId:'graph-time-other',workspaceId:'other'};
+    const otherScope = scope;
+    const other = await launch({id:'a',type:'wait',duration:'PT0S'});
+    const discovered = await pool.query('SELECT * FROM public.due_graph_timer_scopes()');
+    assert.deepEqual(discovered.fields.map(f => f.name),['tenant_id','workspace_id']);
+    assert(discovered.rows.some(r => r.tenant_id === otherScope.tenantId));
+    assert.equal((await pool.query('SELECT * FROM timers')).rowCount,0);
+    await transaction(pool,firstScope,async c => {
+      assert.equal((await c.query('SELECT * FROM timers WHERE tenant_id=$1',[otherScope.tenantId])).rowCount,0);
+    });
+    const stops = [startTimerLoop(pool),startTimerLoop(pool)];
+    try {
+      for (let i=0;i<100 && (await view(other)).executionStatus !== 'terminal';i++) await pause();
+      assert.equal((await view(other)).terminalOutcome,'succeeded');
+      scope = firstScope;
+      for (let i=0;i<100 && (await view(healthy)).executionStatus !== 'terminal';i++) await pause();
+      assert.equal((await view(healthy)).terminalOutcome,'succeeded');
+      for (const [runScope,id] of [[firstScope,healthy],[otherScope,other]] as const) await transaction(pool,runScope,async c => {
+        assert.equal((await c.query("SELECT 1 FROM run_events WHERE run_id=$1 AND payload->>'kind'='node.ended'",[id])).rowCount,1);
+      });
+    } finally { await Promise.all(stops.map(stop => stop())); scope = firstScope; }
+    const deferred = await transaction(pool,scope,async c => (await c.query(
+      'SELECT failure_count, retry_at>due_at AS deferred FROM timers WHERE run_id=$1',[broken])).rows[0]);
+    const failures = deferred.failure_count as number;
+    assert.equal(deferred.deferred,true);
+    assert(failures > 0);
+    await pool.end(); pool = new pg.Pool(settings);
+    await transaction(pool,scope,async c => { await c.query("UPDATE timers SET failure_count=4,retry_at='2000-01-01' WHERE run_id=$1",[broken]); });
+    assert(await fireDueTimer(pool,scope,code => notices.push(code)));
+    assert.equal((await view(broken)).terminalOutcome,'failed');
+    assert.equal(((await view(broken)).error as {code:string}).code,'TIMER_TRANSITION_FAILED');
+    await transaction(pool,scope,async c => {
+      const state = (await c.query('SELECT state FROM node_occurrences WHERE id=$1',[graphStateId(broken)])).rows[0].state;
+      assert(Object.values(state.activations).every(a => (a as {done:boolean}).done));
+      assert.equal((await c.query("SELECT 1 FROM run_events WHERE run_id=$1 AND payload->>'kind'='node.ended'",[broken])).rowCount,3);
+      assert.equal((await c.query('SELECT 1 FROM timers WHERE run_id=$1',[broken])).rowCount,0);
+      assert.equal((await c.query("SELECT 1 FROM run_events WHERE run_id=$1 AND payload->>'kind'='task.failed' AND payload->'error'->>'code'='TIMER_TRANSITION_FAILED'",[broken])).rowCount,1);
+    });
+    // A full turn yields to the next workspace, then starts another round immediately.
+    const busy: string[] = [];
+    for (let i=0;i<12;i++) busy.push(await launch({id:'a',type:'wait',duration:'PT0S'}));
+    scope = otherScope;
+    const fairOther = await launch({id:'a',type:'wait',duration:'PT0S'});
+    scope = firstScope;
+    let rounds = 0;
+    let inspect!: () => void;
+    const inspected = new Promise<void>(resolve => {inspect = resolve;});
+    let firstRound: number[] = [];
+    const observedPool = new Proxy(pool, {get(target,key) {
+      if (key === 'query') return async (sql: string) => {
+        if (++rounds === 2) {
+          firstRound = await Promise.all([[firstScope,busy],[otherScope,[fairOther]]].map(async ([s,ids]) =>
+            transaction(pool,s as typeof scope,async c => (await c.query("SELECT 1 FROM runs WHERE id=ANY($1::text[]) AND state->>'terminalOutcome'='succeeded'",[ids])).rowCount!)));
+          inspect();
+        }
+        return target.query(sql);
+      };
+      const value = Reflect.get(target,key);
+      return typeof value === 'function' ? value.bind(target) : value;
+    }});
+    const stopFair = startTimerLoop(observedPool);
+    try {
+      await Promise.race([inspected,new Promise((_,reject) => setTimeout(() => reject(new Error('no next timer round')),5000).unref())]);
+      assert.deepEqual(firstRound,[10,1]);
+      for (let i=0;i<100 && (await view(busy[11]!)).terminalOutcome !== 'succeeded';i++) await pause();
+      assert.equal((await view(busy[11]!)).terminalOutcome,'succeeded');
+    } finally {await stopFair();}
     // Two independent engine processes compete for one persisted, overdue timer.
     const run = await launch({id:'a',type:'wait',duration:'PT0S'});
     assert.equal((await view(run)).executionStatus,'waiting');

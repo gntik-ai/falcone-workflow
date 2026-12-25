@@ -161,7 +161,7 @@ pinned run contract at load time; the pinned alpha files are untouched).
   status, outcome, startedAt, finishedAt, rerunOf`; never input, output or error.
 - `GET /runs/{id}/events?after=N&limit=M&wait=S&include=data`: `{events, nextAfter,
   terminal}`. `limit` at most 500, `wait` at most 20 seconds. Each event has `sequence`,
-  `at` (database time; events from before migration 007 have none), `kind` (closed list
+  `at` (database time; events from before migration 008 have none), `kind` (closed list
   `EVENT_KINDS`) and, where relevant, `nodeId` and `attempt`. Node input and output are
   left out unless `include=data`; each is then cut at 16 KiB and the event carries
   `truncated:true`. `wait` polls with a short transaction per round and holds no database
@@ -178,5 +178,5 @@ pinned run contract at load time; the pinned alpha files are untouched).
 - `POST /runs/{id}/rerun {idempotencyKey}`: a new run of the same pinned plan with the same
   input, labels and attributes, linked by `rerunOf`. It runs under the caller's present
   scope and gets its own execution authority, never the old run's. `409 rerun_unavailable`
-  for runs whose start request was not retained (started before migration 007 without a
+  for runs whose start request was not retained (started before migration 008 without a
   start record).
