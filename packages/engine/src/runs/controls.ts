@@ -8,7 +8,7 @@ import { createRun, type PinnedPlan, type RunView, type StartRunRequest } from '
 import type { Occurrence } from './completion.js';
 
 /** Closed list of event kinds returned by the events route. Anything else is reported as `unknown`. */
-export const EVENT_KINDS = ['run.started', 'run.cancelled', 'node.started', 'node.ended', 'task.scheduled', 'task.failed', 'task.retry_scheduled', 'task.completed', 'unknown'] as const;
+export const EVENT_KINDS = ['node.waiting', 'node.decided', 'run.started', 'run.cancelled', 'node.started', 'node.ended', 'task.scheduled', 'task.failed', 'task.retry_scheduled', 'task.completed', 'unknown'] as const;
 export type EventKind = typeof EVENT_KINDS[number];
 export const NODE_STATUSES = ['pending', 'ready', 'running', 'waiting', 'done', 'failed', 'skipped', 'cancelled'] as const;
 export type NodeStatus = typeof NODE_STATUSES[number];
@@ -74,6 +74,10 @@ function shape(row: { sequence: string; at: Date | null; payload: Record<string,
   const payload = row.payload && typeof row.payload === 'object' ? row.payload : {};
   const kind = (EVENT_KINDS as readonly unknown[]).includes(payload.kind) ? payload.kind as EventKind : 'unknown';
   const event: RunEvent = { ...payload, sequence: Number(row.sequence), ...(row.at ? { at: iso(row.at)! } : {}), kind };
+  if (payload.kind === 'node.decided' && payload.output && typeof payload.output === 'object') {
+    const o = payload.output as Record<string,unknown>;
+    Object.assign(event,{approved:o.approved,decidedBy:o.decidedBy,decidedAt:o.decidedAt});
+  }
   for (const field of DATA_FIELDS) delete event[field];
   if (data) {
     const carried: Record<string, unknown> = {};
@@ -125,9 +129,10 @@ export async function listRuns(pool: pg.Pool, scope: VerifiedScope, query: Recor
     ...(rows.length > limit && last ? { nextCursor: encodeCursor([last.created, last.id]) } : {}) } };
 }
 
-export interface NodeView { nodeId: string; status: NodeStatus; attempt?: number; startedAt?: string; endedAt?: string }
-export async function getRunNodes(pool: pg.Pool, scope: VerifiedScope, runId: string): Promise<
-  { status: 200; body: { runId: string; nodes: NodeView[] } } | NotFound> {
+export interface NodeView { nodeId: string; status: NodeStatus; attempt?: number; startedAt?: string; endedAt?: string; decision?: unknown }
+export async function getRunNodes(pool: pg.Pool, scope: VerifiedScope, runId: string, query: Record<string,string> = {}): Promise<
+  { status: 200; body: { runId: string; nodes: NodeView[] } } | NotFound | BadRequest> {
+  if (query.include !== undefined && query.include !== 'data') return badRequest;
   return readSnapshot(pool, scope, async client => {
     const run = (await client.query<{ state: RunView; interpreter_version: string; plan_hash: string }>('SELECT state,interpreter_version,plan_hash FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3', [scope.tenantId, scope.workspaceId, runId])).rows[0];
     if (!run) return notFound;
@@ -161,10 +166,12 @@ export async function getRunNodes(pool: pg.Pool, scope: VerifiedScope, runId: st
         let status: NodeStatus;
         if (!activation) status = unreached;
         else if (activation.done) status = !activation.aborted ? 'done' : failing.has(node.id) ? 'failed' : 'cancelled';
-        else if (activation.phase === 'wait' || activation.phase === 'retry') status = 'waiting';
+        else if (activation.phase === 'approval' || activation.phase === 'wait' || activation.phase === 'retry') status = 'waiting';
         else if (activation.phase === 'task') status = leased.has(node.id) ? 'running' : 'ready';
         else status = 'running';
-        return { nodeId: node.id, status, ...(activation?.attempt !== undefined ? { attempt: activation.attempt } : {}), ...times.get(node.id) };
+        const decision = node.type === 'approval' && activation?.done && !activation.aborted && activation.output ? {...activation.output as Record<string,unknown>} : undefined;
+        if (decision && query.include !== 'data') delete decision.comment;
+        return { nodeId: node.id, status, ...(decision ? {decision} : {}), ...(activation?.attempt !== undefined ? { attempt: activation.attempt } : {}), ...times.get(node.id) };
       }) } };
     }
     // Alpha sequence: operation ids are the nodes.

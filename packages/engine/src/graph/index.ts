@@ -65,6 +65,12 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
         if (activation.deadline !== undefined) timer(activation, 'scheduleToClose', activation.deadline);
         break;
       }
+      case 'approval': {
+        activation.operationId = operation(id); activation.phase = 'approval';
+        result.events.push({kind:'node.waiting',nodeId:id});
+        if (node.timeout !== undefined) timer(activation, 'approval', now + duration(node.timeout));
+        break;
+      }
       case 'wait': {
         activation.operationId = operation(id); activation.phase = 'wait';
         timer(activation, 'wait', now + wait(node, context(), evaluator));
@@ -98,7 +104,7 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
     return operationId;
   };
   const timer = (activation: Activation, kind: TimerKind, dueAt: number) => {
-    if (kind === 'wait' || kind === 'retry') activation.nextAt = dueAt;
+    if (kind === 'approval' || kind === 'wait' || kind === 'retry') activation.nextAt = dueAt;
     const payload = { nodeId: activation.id, operationId: activation.operationId!, kind };
     result.commands.push({ kind: 'timer', id: JSON.stringify([payload.operationId, kind]), dueAt, payload });
   };
@@ -132,7 +138,17 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
       if (event.kind === 'timer') {
         // Schedule deadline spans all attempts; other timers belong to one operation.
         if (event.operationId !== (event.timerKind === 'scheduleToClose' ? activation.scheduleOperationId : activation.operationId)) return result;
-        if (event.timerKind === 'wait' || event.timerKind === 'retry') {
+        if (event.timerKind === 'approval') {
+          if (activation.phase !== 'approval' || now < (activation.nextAt ?? Infinity)) return result;
+          const node = nodes.get(activation.id)!;
+          if (node.type !== 'approval') return result;
+          if (node.onTimeout !== 'reject') settleFailure(result, 'APPROVAL_TIMEOUT', activation.id);
+          else {
+            activation.output = {approved:false,comment:null,decidedBy:null,decidedAt:new Date(now).toISOString()};
+            Object.defineProperty(state.nodes, activation.id, {value:{output:activation.output},enumerable:true,writable:true,configurable:true});
+            result.events.push({kind:'node.decided',nodeId:activation.id,output:activation.output}); end(activation);
+          }
+        } else if (event.timerKind === 'wait' || event.timerKind === 'retry') {
           if (activation.phase !== event.timerKind || now < (activation.nextAt ?? Infinity)) return result;
           if (event.timerKind === 'wait') end(activation);
           else if (activation.deadline !== undefined && now >= activation.deadline) failAttempt(activation, { code: 'TASK_TIMEOUT', timeout: 'scheduleToClose', retryable: false });

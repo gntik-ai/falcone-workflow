@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "urn:falcone:ctr-engine-run-controls:v1",
-  "description": "Additive beta extension of ctr-engine-run-api v1: run list, events, nodes, cancel and rerun. The pinned engine-run-v1 artifacts are unchanged; the engine merges these definitions into that contract at load time.",
+  "description": "Additive beta extension of ctr-engine-run-api v1: run list, events, nodes, cancel, rerun and approval decisions. The pinned engine-run-v1 artifacts are unchanged; the engine merges these definitions into that contract at load time.",
   "definitions": {
     "CancelRunRequest": {
       "type": "object",
@@ -239,7 +239,9 @@
             "task.failed",
             "task.retry_scheduled",
             "task.completed",
-            "unknown"
+            "unknown",
+            "node.waiting",
+            "node.decided"
           ]
         },
         "nodeId": {
@@ -318,6 +320,9 @@
         "endedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "decision": {
+          "$ref": "#/definitions/ApprovalDecision"
         }
       }
     },
@@ -338,6 +343,126 @@
           "items": {
             "$ref": "#/definitions/RunNode"
           }
+        }
+      }
+    },
+    "ApprovalDecision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "approved",
+        "decidedBy",
+        "decidedAt"
+      ],
+      "properties": {
+        "approved": {
+          "type": "boolean"
+        },
+        "comment": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 16384,
+          "pattern": "^[^\\u0000]*$"
+        },
+        "decidedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "decidedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "DecisionRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "idempotencyKey",
+        "approved",
+        "decidedBy"
+      ],
+      "properties": {
+        "idempotencyKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "comment": {
+          "type": "string",
+          "maxLength": 16384,
+          "pattern": "^[^\\u0000]*$"
+        },
+        "decidedBy": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "DecisionReceipt": {
+      "$ref": "#/definitions/ApprovalDecision"
+    },
+    "AlreadyDecided": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason",
+        "decidedBy",
+        "decidedAt"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "already_decided"
+          ]
+        },
+        "decidedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "decidedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "NotWaiting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "not_waiting"
+          ]
+        }
+      }
+    },
+    "InvalidRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "invalid_request"
+          ]
         }
       }
     }

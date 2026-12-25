@@ -171,7 +171,7 @@
     "/runs/{runId}/nodes": {
       "get": {
         "operationId": "getRunNodes",
-        "description": "Per node of the pinned plan: status (pending, ready, running, waiting, done, failed, skipped, cancelled), attempt, and start and end database times. Nodes never reached are pending while the run is live, skipped when it finished without them, and cancelled when it was cancelled.",
+        "description": "Per node of the pinned plan: status (pending, ready, running, waiting, done, failed, skipped, cancelled), attempt, and start and end database times. Nodes never reached are pending while the run is live, skipped when it finished without them, and cancelled when it was cancelled. Approval decisions include who and when; comments appear only with include=data.",
         "parameters": [
           {
             "name": "runId",
@@ -180,6 +180,16 @@
             "schema": {
               "type": "string",
               "minLength": 1
+            }
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "data"
+              ]
             }
           }
         ],
@@ -200,6 +210,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RunNotFound"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequest"
                 }
               }
             }
@@ -358,6 +378,91 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StartRejection"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runs/{runId}/nodes/{nodeId}/decision": {
+      "post": {
+        "operationId": "decideNode",
+        "description": "Decide a waiting approval under the run row lock. decidedBy must equal the verified actorSubject. The same key repeats the receipt; rejection is a normal output. Another decision returns already_decided with who and when; a node that is not waiting returns not_waiting, including after cancellation.",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "nodeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decision recorded or replayed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request, comment or actor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequest"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Run or node absent in the verified tenant and workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunNotFound"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already decided or not waiting.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AlreadyDecided"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NotWaiting"
+                    }
+                  ]
                 }
               }
             }
@@ -604,7 +709,9 @@
               "task.failed",
               "task.retry_scheduled",
               "task.completed",
-              "unknown"
+              "unknown",
+              "node.waiting",
+              "node.decided"
             ]
           },
           "nodeId": {
@@ -683,6 +790,9 @@
           "endedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/ApprovalDecision"
           }
         }
       },
@@ -752,6 +862,105 @@
           },
           "field": {
             "type": "string"
+          }
+        }
+      },
+      "ApprovalDecision": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "approved",
+          "decidedBy",
+          "decidedAt"
+        ],
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          },
+          "comment": {
+            "type": "string",
+            "maxLength": 16384,
+            "pattern": "^[^\\u0000]*$",
+            "nullable": true
+          },
+          "decidedBy": {
+            "type": "string",
+            "nullable": true
+          },
+          "decidedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "DecisionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "idempotencyKey",
+          "approved",
+          "decidedBy"
+        ],
+        "properties": {
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "approved": {
+            "type": "boolean"
+          },
+          "comment": {
+            "type": "string",
+            "maxLength": 16384,
+            "pattern": "^[^\\u0000]*$"
+          },
+          "decidedBy": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "DecisionReceipt": {
+        "$ref": "#/components/schemas/ApprovalDecision"
+      },
+      "AlreadyDecided": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason",
+          "decidedBy",
+          "decidedAt"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "already_decided"
+            ]
+          },
+          "decidedBy": {
+            "type": "string",
+            "nullable": true
+          },
+          "decidedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "NotWaiting": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "not_waiting"
+            ]
           }
         }
       }

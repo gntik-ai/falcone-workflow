@@ -32,6 +32,10 @@ export function validateGraph(raw: unknown): Graph {
         if (!only(node, [...shared, 'taskType', 'input', 'retryPolicy', 'next']) || !TASK_TYPES.includes(node.taskType) || !chain(node)) fail(node.id);
         if (node.taskType !== 'functions.invoke' && node.input !== undefined && (!object(node.input) || Buffer.byteLength(JSON.stringify(node.input)) > 1024 * 1024)) fail(node.id);
         try { if (node.retryPolicy !== undefined) validateRetryPolicy(node.retryPolicy); checkTemplates(node.input); } catch { fail(node.id); } break;
+      case 'approval':
+        if (!only(node, [...shared, 'next', 'timeout', 'onTimeout']) || !chain(node) || (node.onTimeout !== undefined && !['fail','reject'].includes(node.onTimeout))) fail(node.id);
+        try { if (node.timeout !== undefined) duration(node.timeout); } catch { fail(node.id); }
+        break;
       case 'wait':
         if (!only(node, [...shared, 'duration', 'next']) || !text(node.duration) || !chain(node)) fail(node.id);
         try { if (node.duration.startsWith('${') && node.duration.endsWith('}')) checkTemplates(node.duration); else duration(node.duration, MAX_DURATION_MS); } catch { fail(node.id); }

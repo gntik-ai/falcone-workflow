@@ -3,6 +3,7 @@ export type TaskType = keyof typeof TASK_LEASE_MS;
 export const TASK_TYPES = Object.keys(TASK_LEASE_MS) as TaskType[];
 export type Node = { id: string; name?: string; description?: string } & (
   { type: 'task'; taskType: typeof TASK_TYPES[number]; input?: unknown; retryPolicy?: RetryPolicy; next?: string } |
+  { type: 'approval'; next?: string; timeout?: string; onTimeout?: 'fail' | 'reject' } |
   { type: 'wait'; duration: string; next?: string } |
   { type: 'sequence'; steps: string[]; next?: string } |
   { type: 'branch'; arms: { when: string; next: string }[]; default?: string } |
@@ -15,18 +16,19 @@ export interface RetryPolicy {
   nonRetryableErrors?: string[]; retryAmbiguous?: boolean;
   timeouts?: { startToClose?: string; scheduleToClose?: string; heartbeat?: string };
 }
-export type TimerKind = 'wait' | 'retry' | 'scheduleToClose' | 'startToClose' | 'heartbeat' | 'lease';
+export type TimerKind = 'approval' | 'wait' | 'retry' | 'scheduleToClose' | 'startToClose' | 'heartbeat' | 'lease';
 export interface GraphTimer { nodeId: string; operationId: string; kind: TimerKind; token?: string }
 export interface Activation {
   id: string; chainId: string; parent: string | null; pending: string[]; remaining: string[];
   output?: unknown; done: boolean;
   task?: Extract<Command, {kind: 'start_task'}>;
-  attempt?: number; operationId?: string; phase?: 'task' | 'wait' | 'retry'; nextAt?: number;
+  attempt?: number; operationId?: string; phase?: 'approval' | 'task' | 'wait' | 'retry'; nextAt?: number;
   scheduledAt?: number; scheduleOperationId?: string; deadline?: number;
   /** Closed by a failure elsewhere or by cancellation, never completed. */
   aborted?: boolean;
 }
 export interface GraphState {
+  decisions?: Record<string, unknown>;
   counts?: Record<string, number>;
   input: Record<string, unknown>; nodes: Record<string, { output: unknown }>;
   activations: Record<string, Activation>; status: 'running' | 'succeeded' | 'failed' | 'cancelled';
@@ -37,5 +39,5 @@ export type GraphEvent = ({ kind: 'start'; input: Record<string, unknown> } |
 export type Command = { kind: 'start_task'; taskType: typeof TASK_TYPES[number]; operationId?: string; nodeId: string; target?: string; input: unknown; attempt?: number; retryPolicy?: RetryPolicy } |
   { kind: 'timer'; id: string; dueAt: number; payload: GraphTimer } |
   { kind: 'finish'; output: unknown } | { kind: 'fail'; code: string; nodeId: string };
-export interface GraphResult { state: GraphState; commands: Command[]; events: { kind: 'node.started' | 'node.ended' | 'task.failed' | 'task.scheduled' | 'task.retry_scheduled'; nodeId: string; error?: unknown; attempt?: number; nextAt?: number; operationId?: string; input?: unknown; output?: unknown }[] }
+export interface GraphResult { state: GraphState; commands: Command[]; events: { kind: 'node.waiting' | 'node.decided' | 'node.started' | 'node.ended' | 'task.failed' | 'task.scheduled' | 'task.retry_scheduled'; nodeId: string; error?: unknown; attempt?: number; nextAt?: number; operationId?: string; input?: unknown; output?: unknown }[] }
 export interface Evaluation { observe?(event: GraphResult['events'][number]): void; expression(source: string, context: Record<string, unknown>): unknown; value(value: unknown, context: Record<string, unknown>): unknown }

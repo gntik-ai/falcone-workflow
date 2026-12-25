@@ -211,3 +211,24 @@ readiness requires the discovery function and failure tracking column. Rollback
 uses the previous image and retains the additive schema. Migration 006 introduced
 wait/policy plans; older interpreters refuse these as `unsupported_node`. This is
 a staging-only beta, with no production or post-deployment image verification claim.
+
+Approval nodes use `{id, type: "approval", next?, timeout?, onTimeout?}`.
+They persist a waiting activation without a task or lease. `timeout` is a fixed
+ISO duration (including multi-month waits expressed in days); `onTimeout` defaults
+to `fail` with `APPROVAL_TIMEOUT`, or `reject` produces an ordinary decision with
+`approved:false` and `decidedBy:null`.
+
+`POST /runs/{id}/nodes/{nodeId}/decision` accepts
+`{idempotencyKey, approved, comment?, decidedBy}`. The actor must match the verified
+assertion. Under the run lock it records `{approved, comment, decidedBy, decidedAt}`
+and continues the graph. Rejection follows normal branches. An expired deadline
+wins even before the timer dispatcher polls. The same key returns the original
+answer; another key after a decision receives `409 already_decided` with actor
+and time. Nonwaiting or cancelled nodes receive `409 not_waiting`; unknown runs
+or nodes, including other tenants/workspaces, receive `404`. Decision receipts
+are persisted in graph state and survive restarts.
+
+Events include `node.waiting` and `node.decided`; decision actor/time are visible
+without data. Nodes expose a `decision` object. Comments in events and nodes are
+returned only with `include=data` (`GET /runs/{id}/nodes?include=data` is supported).
+Falcone owns authorization to decide; this endpoint verifies identity and scope.

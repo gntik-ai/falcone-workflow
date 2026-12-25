@@ -17,3 +17,5 @@ export const waitSchema = {
     next:{type:'string',minLength:1},name:{type:'string'},description:{type:'string'},
   },
 };
+
+export const approvalSchema = {type:'object',additionalProperties:false,required:['id','type'],properties:{id:{type:'string',minLength:1},type:{const:'approval'},next:{type:'string',minLength:1},timeout:{type:'string',minLength:1},onTimeout:{enum:['fail','reject']},name:{type:'string'},description:{type:'string'}}};

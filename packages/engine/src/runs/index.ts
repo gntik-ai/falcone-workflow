@@ -1,3 +1,4 @@
+export { decideNode } from './decision.js';
 import { prepareGraphWorker, type GraphWorker } from '../graph/host.js';
 import { runInput } from '../graph/validate.js';
 import type { GraphPlan } from '../graph/types.js';

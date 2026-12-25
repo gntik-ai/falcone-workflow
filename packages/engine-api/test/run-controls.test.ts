@@ -14,7 +14,7 @@ const valid = (name: string, value: unknown) => ajv.validate({ $ref: `${schema.$
 
 test("run controls document is valid OpenAPI and adds only new routes", async () => {
   await SwaggerParser.validate(structuredClone(doc), { resolve: { external: false } });
-  assert.deepEqual(Object.keys(doc.paths).sort(), ["/runs", "/runs/{runId}/cancel", "/runs/{runId}/events", "/runs/{runId}/nodes", "/runs/{runId}/rerun"]);
+  assert.deepEqual(Object.keys(doc.paths).sort(), ["/runs", "/runs/{runId}/cancel", "/runs/{runId}/events", "/runs/{runId}/nodes", "/runs/{runId}/nodes/{nodeId}/decision", "/runs/{runId}/rerun"]);
   const text = JSON.stringify(doc);
   assert.doesNotMatch(text.replace(/"description":"[^"]*"/g, ""), /tenant|workspace|actor/i);
 });
@@ -48,4 +48,22 @@ test("requests and responses", () => {
   assert.ok(valid("RunNodes", { runId: "r", nodes: [{ nodeId: "a", status: "waiting", attempt: 2, startedAt: "2026-12-24T10:00:00.000Z" }] }));
   assert.equal(valid("RunNodes", { runId: "r", nodes: [{ nodeId: "a", status: "paused" }] }), false);
   assert.ok(valid("RerunReceipt", { runId: "n", acceptance: "accepted", rerunOf: "r" }));
+});
+
+
+test("approval decisions validate against the published consumer contract", () => {
+  const decision = {approved: true, comment: "reviewed", decidedBy: "reviewer", decidedAt: "2026-12-25T10:00:00.000Z"};
+  assert.ok(valid("DecisionRequest", {idempotencyKey: "k", approved: true, decidedBy: "reviewer"}));
+  assert.equal(valid("DecisionRequest", {idempotencyKey: "k", approved: true, decidedBy: "reviewer", comment: "bad\u0000comment"}), false);
+  assert.ok(valid("DecisionReceipt", decision));
+  assert.ok(valid("DecisionReceipt", {...decision, approved: false, decidedBy: null, comment: null}));
+  assert.equal(valid("DecisionReceipt", {...decision, approved: "yes"}), false);
+  assert.ok(valid("AlreadyDecided", {reason: "already_decided", decidedBy: null, decidedAt: decision.decidedAt}));
+  assert.ok(valid("NotWaiting", {reason: "not_waiting"}));
+  assert.ok(valid("RunNode", {nodeId: "a", status: "done", decision}));
+  const {comment, ...redacted} = decision;
+  assert.ok(valid("RunNode", {nodeId: "a", status: "done", decision: redacted}));
+  for (const kind of ["node.waiting", "node.decided"]) assert.ok(valid("RunEvent", {sequence: 1, kind}));
+  assert.deepEqual(doc.paths["/runs/{runId}/nodes"].get.parameters.find((p: any) => p.name === "include").schema.enum, ["data"]);
+  for (const name of ["ApprovalDecision", "DecisionRequest", "DecisionReceipt", "AlreadyDecided", "NotWaiting"]) assert.ok(doc.components.schemas[name]);
 });
