@@ -76,9 +76,9 @@ export function createAlphaEngineApi(pool: pg.Pool, options: { identity?: AlphaI
   };
 }
 /** Concrete #420 bootstrap: mount as startRuntime's engineApi, behind TLS. */
-export function createAlphaEngineHttpHandler(pool: pg.Pool, options: { identity?: AlphaIdentityConfiguration; valid: ContractValidator }): RequestListener {
+export function createAlphaEngineHttpHandler(pool: pg.Pool, options: { identity?: AlphaIdentityConfiguration; valid: ContractValidator; signal?: AbortSignal }): RequestListener {
   const authenticate = createAlphaIdentityVerifier(options.identity);
-  const handler = createHttpTransport(createAlphaEngineApi(pool, options));
+  const handler = createHttpTransport(createAlphaEngineApi(pool, options), options.signal);
   return (request, response) => {
     if (!authenticate(request)) {
       response.statusCode = 401;

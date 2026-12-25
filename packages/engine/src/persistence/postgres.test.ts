@@ -1,5 +1,6 @@
 import { hostedWorkerContract } from '../../test/runs/hosted-worker-contract.js';
 import { graphTimeContract } from '../../test/graph-time-contract.js';
+import { runControlsContract } from '../../test/run-controls-contract.js';
 import { graphContract } from '../../test/graph-contract.js';
 import { authorityContract } from '../../test/runs/authority-contract.js';
 import { claimsContract } from '../../test/runs/claims-contract.js';
@@ -12,6 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { migrate } from './migrate.js';
 import { transaction, type ConnectionSettings } from './index.js';
 import { clusterApi, withNamespace } from './harness.js';
@@ -34,7 +36,7 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       await admin.query(`CREATE ROLE ${runtime} LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
       await admin.query(`CREATE DATABASE ${db} OWNER ${owner}`);
       const settings = {...adminSettings,database:db,user:owner,password};
-      assert.equal(await migrate(settings,runtime),7);
+      assert.equal(await migrate(settings,runtime),8);
       assert.equal(await migrate(settings,runtime),0);
       await assert.rejects(migrate({...settings,user:runtime},runtime),/must differ/);
       pool = new pg.Pool({...settings,user:runtime});
@@ -48,6 +50,7 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       await t.test('hosted worker signed request scopes and cross-tenant fencing', () => hostedWorkerContract(pool!));
       await t.test('beta durable graph timers, retries, deadlines, restart and competing processes', () => graphTimeContract({...settings,user:runtime}));
       await t.test('beta graph HTTP, claims, restart and parallel process completions', () => graphContract({...settings,user:runtime}));
+      await t.test('beta run history, list, nodes, cancel and rerun', () => runControlsContract({...settings,user:runtime}));
       await t.test('HTTP publication to terminal without seeded plans, with crash recovery',
         () => publicationContract(pool!, {...settings,user:runtime}));
       // NON-PRODUCTION outbox boundary fixture: no shared-module durability claim.
@@ -105,6 +108,54 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       await admin.query(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`);
       await admin.query(`DROP ROLE IF EXISTS ${runtime}`);
       await admin.query(`DROP ROLE IF EXISTS ${owner}`);
+      await admin.end();
+    }
+  });
+});
+
+test('migration 008 upgrades a populated version 7 database once and keeps unknown history unknown', async () => {
+  const adminSettings = databaseSettings(process.env);
+  await withNamespace(clusterApi(),process.env,async()=> {
+    const suffix = randomBytes(8).toString('hex');
+    const db = `fw_up_${suffix}`, owner = `fw_um_${suffix}`, runtime = `fw_ur_${suffix}`;
+    const password = randomBytes(24).toString('hex');
+    const admin = new pg.Client(adminSettings); await admin.connect();
+    try {
+      for (const role of [owner, runtime]) await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
+      await admin.query(`CREATE DATABASE ${db} OWNER ${owner}`);
+      const settings = {...adminSettings,database:db,user:owner,password};
+      // Schema as of migration 007, with rows written before 008.
+      const old = new pg.Client(settings); await old.connect();
+      const scoped = async (c: pg.Client) => { await c.query("SELECT set_config('fw.tenant','t',false), set_config('fw.workspace','w',false)"); };
+      try {
+        await old.query('CREATE TABLE public.engine_migrations (version integer PRIMARY KEY)');
+        for (const [version, file] of [[1,'001_initial'],[2,'002_transitions'],[3,'003_run_start'],[4,'004_definition_publication'],[5,'005_execution_authority'],[6,'006_graph_timers'],[7,'007_timer_dispatch']] as const) {
+          await old.query(await readFile(new URL(`../../migrations/${file}.sql`, import.meta.url), 'utf8').catch(() => readFile(new URL(`../../../../migrations/${file}.sql`, import.meta.url), 'utf8')));
+          await old.query('INSERT INTO public.engine_migrations VALUES ($1)', [version]);
+        }
+        await scoped(old);
+        for (const id of ['r1','r2','r3']) {
+          await old.query("INSERT INTO runs (tenant_id,workspace_id,id,state,plan_hash,interpreter_version) VALUES ('t','w',$1,'{}','h','v1')", [id]);
+          await old.query("INSERT INTO run_events (tenant_id,workspace_id,run_id,sequence,payload) VALUES ('t','w',$1,1,'{\"kind\":\"run.started\"}')", [id]);
+        }
+      } finally { await old.end(); }
+      assert.equal(await migrate(settings,runtime),1);
+      assert.equal(await migrate(settings,runtime),0);
+      const check = new pg.Client(settings); await check.connect(); await scoped(check);
+      try {
+        assert.deepEqual((await check.query('SELECT version FROM engine_migrations ORDER BY version')).rows.map(r => r.version), [1,2,3,4,5,6,7,8]);
+        assert.equal((await check.query("SELECT has_table_privilege($1,'public.run_control_idempotency','SELECT,INSERT') AS ok",[runtime])).rows[0].ok, true);
+        assert.equal((await check.query('SELECT count(*)::int AS n FROM runs WHERE created_at IS NOT NULL')).rows[0].n, 0, 'old runs keep no invented start time');
+        assert.equal((await check.query('SELECT count(*)::int AS n FROM run_events WHERE at IS NOT NULL')).rows[0].n, 0, 'old events keep no invented time');
+        await check.query("INSERT INTO runs (tenant_id,workspace_id,id,state,plan_hash,interpreter_version) VALUES ('t','w','r4','{}','h','v1')");
+        await check.query("INSERT INTO run_events (tenant_id,workspace_id,run_id,sequence,payload) VALUES ('t','w','r4',1,'{}')");
+        assert.equal((await check.query("SELECT count(*)::int AS n FROM runs WHERE id='r4' AND created_at IS NOT NULL")).rows[0].n, 1, 'new runs get a database time');
+        assert.equal((await check.query("SELECT count(*)::int AS n FROM run_events WHERE run_id='r4' AND at IS NOT NULL")).rows[0].n, 1, 'new events get a database time');
+      } finally { await check.end(); }
+    } finally {
+      await admin.query(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`).catch(() => undefined);
+      await admin.query(`DROP ROLE IF EXISTS ${owner}`).catch(() => undefined);
+      await admin.query(`DROP ROLE IF EXISTS ${runtime}`).catch(() => undefined);
       await admin.end();
     }
   });

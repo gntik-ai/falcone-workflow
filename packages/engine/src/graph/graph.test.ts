@@ -20,7 +20,7 @@ test('task chain evaluates input when started, preserves typed values and is pur
   assert.deepEqual(second.commands, [{ kind: 'start_task', taskType: 'functions.invoke', nodeId: 'two', target: 'archive', input: { count: 8, text: 'result: 8', escaped: '${literal}' } }]);
   const finished = done(p, second, 'two', ['done']);
   assert.equal(finished.state.status, 'succeeded'); assert.deepEqual(finished.state.output, ['done']);
-  assert.deepEqual(finished.events, [{ kind: 'node.ended', nodeId: 'two' }]);
+  assert.deepEqual(finished.events, [{ kind: 'node.ended', nodeId: 'two', output: ['done'] }]);
   assert.deepEqual(done(p, finished, 'two', 'late').commands, []);
 });
 test('sequence runs each full chain then next', () => {

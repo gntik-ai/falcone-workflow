@@ -1,0 +1,760 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Falcone internal run controls API (beta)",
+    "version": "1.0.0",
+    "description": "Additive beta extension of the internal run API: run history, run list, per-node status, cancel and rerun. Tenant, workspace and actor come only from the facade-verified context of the authenticated service identity, never from request fields. Every route is limited to that verified tenant and workspace. Out of scope: SSE frames, terminate, resume from a failed step."
+  },
+  "paths": {
+    "/runs": {
+      "get": {
+        "operationId": "listRuns",
+        "description": "Newest first by database creation time, then run id. The cursor is a keyset, so it stays stable while runs are added. Items carry no input, output or error data. `status` filters by execution status (pending, running, waiting, terminal) or by terminal outcome (succeeded, failed, cancelled, terminated). Runs created before this beta have no startedAt and sort last.",
+        "parameters": [
+          {
+            "name": "flowRef",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "running",
+                "waiting",
+                "terminal",
+                "succeeded",
+                "failed",
+                "cancelled",
+                "terminated"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Opaque; the nextCursor of the previous page."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown, repeated or invalid query parameter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runs/{runId}/events": {
+      "get": {
+        "operationId": "getRunEvents",
+        "description": "Ordered history of the run after sequence `after`. Sequences are contiguous per run. `at` is the database time of the event; events written before this beta have none. Kinds are the closed list in RunEvent.kind (`unknown` stands for a stored event this contract does not describe). Node input and output are left out unless include=data; with include=data each is cut at 16 KiB (a prefix of its JSON text) and the event carries truncated:true. `terminal` is true only when the run has ended and no event follows nextAfter. wait=S (at most 20 seconds) holds the answer until there is something new or the run ends, without holding a database connection meanwhile; when the engine stops the read answers at once with what exists, and the caller resumes from nextAfter.",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 20,
+              "default": 0
+            }
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "data"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Events after `after`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunEvents"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequest"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Run not found in the verified tenant and workspace. A run of another tenant or a sibling workspace is indistinguishable from an absent run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunNotFound"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runs/{runId}/nodes": {
+      "get": {
+        "operationId": "getRunNodes",
+        "description": "Per node of the pinned plan: status (pending, ready, running, waiting, done, failed, skipped, cancelled), attempt, and start and end database times. Nodes never reached are pending while the run is live, skipped when it finished without them, and cancelled when it was cancelled.",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Node statuses in plan order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunNodes"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Run not found in the verified tenant and workspace. A run of another tenant or a sibling workspace is indistinguishable from an absent run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunNotFound"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runs/{runId}/cancel": {
+      "post": {
+        "operationId": "cancelRun",
+        "description": "Under the run's row lock the run becomes terminal cancelled: nothing more is handed out, timers are dropped, a heartbeat answers cancelRequested:true and a late completion is stale. Work already sent out is NOT undone: a task a worker is already executing may still complete its effect downstream; only its result is discarded. A run that already finished answers 409 already_terminal with its outcome. The same idempotencyKey repeats the same answer.",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelRunRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The run is cancelled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequest"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Run not found in the verified tenant and workspace. A run of another tenant or a sibling workspace is indistinguishable from an absent run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunNotFound"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already terminal; carries its outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlreadyTerminal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runs/{runId}/rerun": {
+      "post": {
+        "operationId": "rerunRun",
+        "description": "Starts a new run of the same pinned plan with the same input, labels and attributes, linked by rerunOf. The caller's present authority and scope are used, never the old run's. The same idempotencyKey returns the same new run (200).",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RerunRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "New run accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RerunReceipt"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Replay of the same key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RerunReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequest"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Run not found in the verified tenant and workspace. A run of another tenant or a sibling workspace is indistinguishable from an absent run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunNotFound"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The start request of this run was not retained, so it cannot be rerun.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RerunUnavailable"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The plan no longer accepts the input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartRejection"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CancelRunRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "idempotencyKey"
+        ],
+        "properties": {
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 1024
+          }
+        }
+      },
+      "RerunRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "idempotencyKey"
+        ],
+        "properties": {
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      },
+      "CancelReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runId",
+          "executionStatus",
+          "terminalOutcome"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "executionStatus": {
+            "type": "string",
+            "enum": [
+              "terminal"
+            ]
+          },
+          "terminalOutcome": {
+            "type": "string",
+            "enum": [
+              "cancelled"
+            ]
+          }
+        }
+      },
+      "AlreadyTerminal": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason",
+          "runId",
+          "executionStatus",
+          "terminalOutcome"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "already_terminal"
+            ]
+          },
+          "runId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "executionStatus": {
+            "type": "string",
+            "enum": [
+              "terminal"
+            ]
+          },
+          "terminalOutcome": {
+            "type": "string",
+            "enum": [
+              "none",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "terminated"
+            ]
+          }
+        }
+      },
+      "RerunReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runId",
+          "acceptance",
+          "rerunOf"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "acceptance": {
+            "type": "string",
+            "enum": [
+              "accepted"
+            ]
+          },
+          "rerunOf": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "RerunUnavailable": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "rerun_unavailable"
+            ]
+          }
+        }
+      },
+      "RunSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runId",
+          "status",
+          "outcome"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "flowRef": {
+            "type": "string",
+            "minLength": 1
+          },
+          "definitionVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "waiting",
+              "terminal"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "none",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "terminated"
+            ]
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rerunOf": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "RunList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runs"
+        ],
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunSummary"
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "RunEvent": {
+        "type": "object",
+        "required": [
+          "sequence",
+          "kind"
+        ],
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "run.started",
+              "run.cancelled",
+              "node.started",
+              "node.ended",
+              "task.scheduled",
+              "task.failed",
+              "task.retry_scheduled",
+              "task.completed",
+              "unknown"
+            ]
+          },
+          "nodeId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "truncated": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        }
+      },
+      "RunEvents": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "events",
+          "nextAfter",
+          "terminal"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunEvent"
+            }
+          },
+          "nextAfter": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "terminal": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RunNode": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "nodeId",
+          "status"
+        ],
+        "properties": {
+          "nodeId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "ready",
+              "running",
+              "waiting",
+              "done",
+              "failed",
+              "skipped",
+              "cancelled"
+            ]
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RunNodes": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runId",
+          "nodes"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunNode"
+            }
+          }
+        }
+      },
+      "InvalidRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "invalid_request"
+            ]
+          }
+        }
+      },
+      "RunNotFound": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "not_found"
+            ]
+          }
+        }
+      },
+      "StartRejection": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "unknown_plan",
+              "unsupported_version",
+              "invalid_input"
+            ]
+          },
+          "field": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

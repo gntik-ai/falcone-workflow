@@ -17,7 +17,7 @@ export async function saveGraph(client: pg.PoolClient, scope: VerifiedScope, run
 export function graphView(runId: string, result: GraphResult): RunView {
   const activeTask = Object.values(result.state.activations).some(a => !a.done && a.phase === 'task');
   return { runId, acceptance: 'accepted', executionStatus: result.state.status === 'running' ? (activeTask ? 'running' : 'waiting') : 'terminal',
-    terminalOutcome: result.state.status === 'running' ? 'none' : result.state.status === 'succeeded' ? 'succeeded' : 'failed',
+    terminalOutcome: result.state.status === 'running' ? 'none' : result.state.status === 'succeeded' ? 'succeeded' : result.state.status === 'cancelled' ? 'cancelled' : 'failed',
     ...(result.state.status === 'succeeded' ? { output: result.state.output } : {}),
     ...(result.state.error ? { error: result.state.error } : {}) };
 }

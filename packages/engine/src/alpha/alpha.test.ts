@@ -35,7 +35,7 @@ test('migration entry point is idempotent, refuses the runtime role, and readine
     // Before migration: PostgreSQL is reachable but the schema is not compatible.
     const before = await postgresDatabaseCheck(pool)();
     assert.deepEqual(before, { reachable: true, runtimeRole: true, schemaCompatible: false });
-    assert.equal(await runMigrationCli(env, l => logs.push(l)), 7);
+    assert.equal(await runMigrationCli(env, l => logs.push(l)), 8);
     const dump = async () => {
       const c = new pg.Client({ ...a, database: db }); await c.connect();
       try { return JSON.stringify([(await c.query("SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema='public' ORDER BY 1,2")).rows,
@@ -49,6 +49,10 @@ test('migration entry point is idempotent, refuses the runtime role, and readine
       await migrationClient.query('ALTER FUNCTION public.due_graph_timer_scopes() RENAME TO hidden_timer_scopes');
       assert.equal((await postgresDatabaseCheck(pool)()).schemaCompatible,false);
       await migrationClient.query('ALTER FUNCTION public.hidden_timer_scopes() RENAME TO due_graph_timer_scopes');
+      // Likewise without migration 008's table: a 007-era schema is unready.
+      await migrationClient.query('ALTER TABLE public.run_control_idempotency RENAME TO hidden_run_control');
+      assert.equal((await postgresDatabaseCheck(pool)()).schemaCompatible,false);
+      await migrationClient.query('ALTER TABLE public.hidden_run_control RENAME TO run_control_idempotency');
     } finally { await migrationClient.end(); }
     const first = await dump();
     assert.equal(await runMigrationCli(env, l => logs.push(l)), 0);

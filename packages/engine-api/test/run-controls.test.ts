@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import SwaggerParser from "@apidevtools/swagger-parser";
+import { Ajv } from "ajv";
+import { parse } from "yaml";
+
+const doc = parse(readFileSync(new URL("../../openapi/run-controls.yaml", import.meta.url), "utf8"));
+const schema = JSON.parse(readFileSync(new URL("../../contracts/engine-run-controls-v1/schema.json", import.meta.url), "utf8"));
+const pinned = JSON.parse(readFileSync(new URL("../../contracts/engine-run-v1/schema.json", import.meta.url), "utf8"));
+const ajv = new Ajv({ strict: false, validateFormats: false });
+ajv.addSchema(schema);
+const valid = (name: string, value: unknown) => ajv.validate({ $ref: `${schema.$id}#/definitions/${name}` }, value);
+
+test("run controls document is valid OpenAPI and adds only new routes", async () => {
+  await SwaggerParser.validate(structuredClone(doc), { resolve: { external: false } });
+  assert.deepEqual(Object.keys(doc.paths).sort(), ["/runs", "/runs/{runId}/cancel", "/runs/{runId}/events", "/runs/{runId}/nodes", "/runs/{runId}/rerun"]);
+  const text = JSON.stringify(doc);
+  assert.doesNotMatch(text.replace(/"description":"[^"]*"/g, ""), /tenant|workspace|actor/i);
+});
+
+test("the additive schema never redefines the pinned alpha contract", () => {
+  for (const name of Object.keys(schema.definitions)) assert.equal(Object.hasOwn(pinned.definitions, name), false, name);
+  for (const name of Object.keys(schema.definitions)) ajv.compile({ $ref: `${schema.$id}#/definitions/${name}` });
+});
+
+test("documented bounds and closed lists", () => {
+  const param = (path: string, name: string) => doc.paths[path].get.parameters.find((p: any) => p.name === name).schema;
+  assert.equal(param("/runs/{runId}/events", "limit").maximum, 500);
+  assert.equal(param("/runs/{runId}/events", "wait").maximum, 20);
+  assert.deepEqual(param("/runs/{runId}/events", "include").enum, ["data"]);
+  assert.deepEqual(doc.components.schemas.RunNode.properties.status.enum, ["pending", "ready", "running", "waiting", "done", "failed", "skipped", "cancelled"]);
+  assert.deepEqual(doc.components.schemas.RunEvent.properties.kind.enum, schema.definitions.RunEvent.properties.kind.enum);
+  assert.match(doc.paths["/runs/{runId}/cancel"].post.description, /Work already sent out is NOT undone/);
+  assert.deepEqual(Object.keys(doc.paths["/runs/{runId}/cancel"].post.responses).sort(), ["200", "400", "404", "409"]);
+});
+
+test("requests and responses", () => {
+  assert.ok(valid("CancelRunRequest", { idempotencyKey: "k", reason: "why" }));
+  for (const bad of [{}, { idempotencyKey: "" }, { idempotencyKey: "k", extra: 1 }, { idempotencyKey: "k", reason: 1 }, { idempotencyKey: "k", tenantId: "t" }]) assert.equal(valid("CancelRunRequest", bad), false);
+  assert.ok(valid("RerunRequest", { idempotencyKey: "k" }));
+  assert.equal(valid("RerunRequest", { idempotencyKey: "k", input: {} }), false);
+  assert.ok(valid("AlreadyTerminal", { reason: "already_terminal", runId: "r", executionStatus: "terminal", terminalOutcome: "succeeded" }));
+  assert.ok(valid("RunEvents", { events: [{ sequence: 1, at: "2026-12-24T10:00:00.000Z", kind: "node.started", nodeId: "a", attempt: 1, truncated: true, input: "x" }, { sequence: 2, kind: "unknown" }], nextAfter: 2, terminal: false }));
+  assert.equal(valid("RunEvents", { events: [{ sequence: 1, kind: "invented" }], nextAfter: 1, terminal: false }), false);
+  assert.ok(valid("RunList", { runs: [{ runId: "r", flowRef: "f", definitionVersion: "1", status: "terminal", outcome: "failed", startedAt: "2026-12-24T10:00:00.000Z", finishedAt: "2026-12-24T10:00:01.000Z", rerunOf: "q" }], nextCursor: "c" }));
+  assert.equal(valid("RunList", { runs: [{ runId: "r", status: "terminal", outcome: "failed", input: {} }] }), false);
+  assert.ok(valid("RunNodes", { runId: "r", nodes: [{ nodeId: "a", status: "waiting", attempt: 2, startedAt: "2026-12-24T10:00:00.000Z" }] }));
+  assert.equal(valid("RunNodes", { runId: "r", nodes: [{ nodeId: "a", status: "paused" }] }), false);
+  assert.ok(valid("RerunReceipt", { runId: "n", acceptance: "accepted", rerunOf: "r" }));
+});

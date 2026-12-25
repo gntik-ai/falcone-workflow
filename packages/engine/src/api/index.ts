@@ -2,7 +2,7 @@ import type pg from 'pg';
 import { createTaskApi } from '../tasks/api.js';
 import type { ClaimOptions } from '../tasks/index.js';
 import { getDefinition, publishDefinition, type DefinitionScope } from '../definitions/index.js';
-import { getRun, startRun, type StartRunRequest } from '../runs/index.js';
+import { cancelRun, getRun, getRunEvents, getRunNodes, listRuns, rerunRun, startRun, type StartRunRequest } from '../runs/index.js';
 
 export interface ApiRequest {
   method: string;
@@ -10,6 +10,8 @@ export interface ApiRequest {
   path: string;
   /** Parsed JSON. The HTTP host must reject duplicate object keys before dispatch. */
   body?: unknown;
+  /** Aborted when the engine stops or the caller disconnects; only waiting reads observe it. */
+  signal?: AbortSignal;
 }
 export interface ApiResponse { status: number; body: unknown }
 export type ContractValidator = (contract: 'definition' | 'run', schema: string, value: unknown) => boolean;
@@ -37,10 +39,22 @@ export function createEngineApi<Context>(pool: pg.Pool, options: {
     if (options.tasks && await options.tasks.authenticateWorker(context)) return { status: 401, body: { reason: 'identity_required' } };
     const scope = await options.authenticate(context);
     if (!scope || !options.valid('definition', 'Scope', scope)) return { status: 401, body: { reason: 'identity_required' } };
-    if (request.path.includes('?')) return { status: 400, body: { reason: 'invalid_request' } };
+    // Only the read routes that document query parameters accept a query string.
+    const mark = request.path.indexOf('?');
+    const pathname = mark < 0 ? request.path : request.path.slice(0, mark);
     let segments: string[];
-    try { segments = request.path.split('/').map(decodeURIComponent); }
+    try { segments = pathname.split('/').map(decodeURIComponent); }
     catch { return { status: 400, body: { reason: 'invalid_request' } }; }
+    const readsWithQuery = request.method === 'GET' && ((segments.length === 2 && segments[1] === 'runs') ||
+      (segments.length === 4 && segments[1] === 'runs' && ['events', 'nodes'].includes(segments[3]!)));
+    let query: Record<string, string> | undefined = {};
+    if (mark >= 0) {
+      if (!readsWithQuery) return { status: 400, body: { reason: 'invalid_request' } };
+      query = parseQuery(request.path.slice(mark + 1), segments[3] === 'events' ? ['after', 'limit', 'wait', 'include'] : segments[3] === 'nodes' ? [] : ['flowRef', 'status', 'limit', 'cursor']);
+      if (!query) return { status: 400, body: { reason: 'invalid_request' } };
+    }
+    const runRoute = segments.length === 4 && segments[1] === 'runs' && !!segments[2] ? segments[3] : undefined;
+    const controlBody = (request.method === 'POST' && (runRoute === 'cancel' || runRoute === 'rerun')) ? request.body : undefined;
     let result: ApiResponse;
     let contract: 'definition' | 'run';
     let schema: string;
@@ -60,6 +74,25 @@ export function createEngineApi<Context>(pool: pg.Pool, options: {
     } else if (request.method === 'GET' && segments.length === 3 && segments[1] === 'runs' && segments[2]) {
       result = await getRun(pool, scope, segments[2]);
       contract = 'run'; schema = result.status === 200 ? 'RunView' : 'RunNotFound';
+    } else if (request.method === 'GET' && segments.length === 2 && segments[1] === 'runs') {
+      result = await listRuns(pool, scope, query);
+      if (result.status === 400) return result;
+      contract = 'run'; schema = 'RunList';
+    } else if (request.method === 'GET' && runRoute === 'events') {
+      result = await getRunEvents(pool, scope, segments[2]!, query, request.signal);
+      if (result.status === 400) return result;
+      contract = 'run'; schema = result.status === 200 ? 'RunEvents' : 'RunNotFound';
+    } else if (request.method === 'GET' && runRoute === 'nodes') {
+      result = await getRunNodes(pool, scope, segments[2]!);
+      contract = 'run'; schema = result.status === 200 ? 'RunNodes' : 'RunNotFound';
+    } else if (request.method === 'POST' && runRoute === 'cancel') {
+      if (!options.valid('run', 'CancelRunRequest', controlBody)) return { status: 400, body: { reason: 'invalid_request' } };
+      result = await cancelRun(pool, scope, segments[2]!, controlBody as { idempotencyKey: string; reason?: string });
+      contract = 'run'; schema = result.status === 200 ? 'CancelReceipt' : result.status === 409 ? 'AlreadyTerminal' : 'RunNotFound';
+    } else if (request.method === 'POST' && runRoute === 'rerun') {
+      if (!options.valid('run', 'RerunRequest', controlBody)) return { status: 400, body: { reason: 'invalid_request' } };
+      result = await rerunRun(pool, scope, segments[2]!, controlBody as { idempotencyKey: string });
+      contract = 'run'; schema = result.status < 300 ? 'RerunReceipt' : result.status === 404 ? 'RunNotFound' : result.status === 409 ? 'RerunUnavailable' : 'StartRejection';
     } else return { status: 404, body: { reason: 'not_found' } };
     if (!options.valid(contract, schema, result.body)) throw new Error('Engine response violates pinned contract');
     return result;
@@ -73,13 +106,20 @@ export function createEngineHttpHandler(pool: pg.Pool, options: {
   tasks?: ClaimOptions & {
     authenticateWorker(request: import('node:http').IncomingMessage): Promise<DefinitionScope | undefined>;
   };
+  /** Aborted on engine shutdown: waiting reads answer at once with what exists. */
+  signal?: AbortSignal;
 }): import('node:http').RequestListener {
-  return createHttpTransport(createEngineApi(pool, options));
+  return createHttpTransport(createEngineApi(pool, options), options.signal);
 }
 
 /** Shared JSON transport; identity is established by the supplied dispatcher. */
-export function createHttpTransport(dispatch: (request: ApiRequest, context: import('node:http').IncomingMessage) => Promise<ApiResponse>): import('node:http').RequestListener {
+export function createHttpTransport(dispatch: (request: ApiRequest, context: import('node:http').IncomingMessage) => Promise<ApiResponse>, stopping?: AbortSignal): import('node:http').RequestListener {
   return async (request, response) => {
+    const gone = new AbortController();
+    const stop = () => gone.abort();
+    stopping?.addEventListener('abort', stop, { once: true });
+    if (stopping?.aborted) stop();
+    response.on('close', () => { stopping?.removeEventListener('abort', stop); gone.abort(); });
     response.setHeader('content-type', 'application/json');
     const send = (result: ApiResponse) => { response.statusCode = result.status; response.end(JSON.stringify(result.body)); };
     try {
@@ -97,7 +137,7 @@ export function createHttpTransport(dispatch: (request: ApiRequest, context: imp
         try { body = parseJson(Buffer.concat(chunks).toString('utf8')); }
         catch { send({ status: 400, body: { reason: 'invalid_request' } }); return; }
       }
-      send(await dispatch({ method: request.method ?? '', path: request.url ?? '', ...(body === undefined ? {} : { body }) }, request));
+      send(await dispatch({ method: request.method ?? '', path: request.url ?? '', signal: gone.signal, ...(body === undefined ? {} : { body }) }, request));
     } catch { send({ status: 500, body: { reason: 'internal_error' } }); }
   };
 }
@@ -118,6 +158,21 @@ export function parseJson(source: string): unknown {
       if (keys!.has(key)) throw new Error('Duplicate JSON key');
       keys!.add(key);
     }
+  }
+  return result;
+}
+
+/** Strict query parsing: only listed names, each at most once. */
+function parseQuery(source: string, allowed: string[]): Record<string, string> | undefined {
+  const result: Record<string, string> = {};
+  if (source === '') return result;
+  for (const part of source.split('&')) {
+    const eq = part.indexOf('=');
+    let name: string; let value: string;
+    try { name = decodeURIComponent((eq < 0 ? part : part.slice(0, eq)).replaceAll('+', ' ')); value = eq < 0 ? '' : decodeURIComponent(part.slice(eq + 1).replaceAll('+', ' ')); }
+    catch { return undefined; }
+    if (!allowed.includes(name) || Object.hasOwn(result, name)) return undefined;
+    result[name] = value;
   }
   return result;
 }

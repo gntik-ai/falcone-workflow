@@ -12,7 +12,11 @@ export async function loadContractValidator(contractsDir: string): Promise<Contr
   definition.definitions.GraphNode.oneOf[0].properties.taskType = { enum: TASK_TYPES };
   definition.definitions.GraphNode.oneOf[0].properties.retryPolicy = retryPolicySchema;
   definition.definitions.GraphNode.oneOf.push(waitSchema);
-  const schema = JSON.parse(readFileSync(join(contractsDir, 'engine-run-v1/schema.json'), 'utf8')) as { $id: string };
+  const schema = JSON.parse(readFileSync(join(contractsDir, 'engine-run-v1/schema.json'), 'utf8')) as { $id: string; definitions: Record<string, unknown> };
+  // Additive beta run controls; the pinned alpha artifacts are never edited.
+  const controls = JSON.parse(readFileSync(join(contractsDir, 'engine-run-controls-v1/schema.json'), 'utf8')) as { definitions: Record<string, unknown> };
+  for (const name of Object.keys(controls.definitions)) if (Object.hasOwn(schema.definitions, name)) throw new Error(`Run controls redefine ${name}`);
+  Object.assign(schema.definitions, controls.definitions);
   const { Ajv } = createRequire(import.meta.url)('ajv') as { Ajv: new (o: object) => { addSchema(s: object): void; validate(s: object, v: unknown): boolean } };
   const ajv = new Ajv({ strict: false, validateFormats: false }); ajv.addSchema(schema); ajv.addSchema(definition);
   return (contract, name, value) => ajv.validate({ $ref: `${contract === 'definition' ? definition.$id : schema.$id}#/definitions/${name}` }, value);

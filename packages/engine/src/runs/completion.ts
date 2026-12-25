@@ -43,7 +43,7 @@ export async function completeTask(pool: pg.Pool, scope: VerifiedScope, completi
       'SELECT revision,state,interpreter_version,plan_hash FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3 FOR UPDATE', key)).rows[0];
     if (!run) return { status: 'not_found' };
     const graph = run.interpreter_version === 'beta-graph-v1';
-    if (graph && run.state.executionStatus === 'terminal') return { status: 'stale' };
+    if ((graph && run.state.executionStatus === 'terminal') || run.state.terminalOutcome === 'cancelled') return { status: 'stale' };
     const id = JSON.stringify([completion.runId, completion.operationId]);
     const occurrence = (await client.query<{ state: Occurrence }>(
       'SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, id])).rows[0]?.state;

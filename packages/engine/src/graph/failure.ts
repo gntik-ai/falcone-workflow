@@ -4,7 +4,7 @@ export function settleFailure(result: GraphResult, code: 'INVALID_EXPRESSION' | 
   result.state.status = 'failed'; result.state.error = { code, nodeId };
   result.commands = [{ kind: 'fail', code, nodeId }];
   for (const activation of Object.values(result.state.activations)) if (!activation.done) {
-    activation.done = true; result.events.push({ kind: 'node.ended', nodeId: activation.id });
+    activation.done = true; activation.aborted = true; result.events.push({ kind: 'node.ended', nodeId: activation.id });
   }
   return result;
 }

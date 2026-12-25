@@ -81,7 +81,7 @@ test('adapter rejects alternate scope carriers, denies unspecified operations, p
     assert.equal((await api({ method: 'POST', path: '/runs', body: { [field]: 'other' } }, context(token()))).status, 400);
   }
   assert.equal((await api({ method: 'GET', path: '/runs/id' }, context(token(), ['x-tenant-id', 'other']))).status, 400);
-  for (const path of ['/worker/tasks', '/runs/id/cancel', '/unknown']) {
+  for (const path of ['/worker/tasks', '/runs/id/terminate', '/unknown']) {
     assert.equal((await api({ method: 'POST', path }, context(token()))).status, 404);
   }
   assert.equal(queries.length, 0);
