@@ -167,8 +167,13 @@ pinned run contract at load time; the pinned alpha files are untouched).
   `truncated:true`. `wait` polls with a short transaction per round and holds no database
   connection while waiting. It ends at the first new event, when the run ends, or when the
   engine stops (`signal` option of `createEngineHttpHandler`); resume from `nextAfter`.
-- `GET /runs/{id}/nodes`: per plan node `status` (pending, ready, running, waiting, done,
-  failed, skipped, cancelled), `attempt`, `startedAt`, `endedAt`.
+- `GET /runs/{id}/nodes?include=data`: per plan node `status` (pending, ready, running, waiting, done,
+  failed, skipped, cancelled), `attempt`, `startedAt`, `endedAt`, and `decision` when decided.
+  Decision comments appear only with `include=data`.
+- `POST /runs/{id}/nodes/{nodeId}/decision {idempotencyKey, approved, comment?, decidedBy}`:
+  decides a waiting approval; `decidedBy` must equal the verified assertion actor. Returns
+  `{approved, comment, decidedBy, decidedAt}`. The same key replays the receipt; conflicts
+  return `409 already_decided` with who and when, or `409 not_waiting`.
 - `POST /runs/{id}/cancel {idempotencyKey, reason?}`: under the run's row lock the run
   becomes terminal `cancelled`, nothing more is handed out, timers are dropped, a heartbeat
   answers `cancelRequested:true` and a late completion is `stale`. **Work already sent out

@@ -1,3 +1,4 @@
+import { approvalContract } from '../../test/approval-contract.js';
 import { hostedWorkerContract } from '../../test/runs/hosted-worker-contract.js';
 import { graphTimeContract } from '../../test/graph-time-contract.js';
 import { runControlsContract } from '../../test/run-controls-contract.js';
@@ -47,6 +48,7 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
           WHERE p.oid='public.due_graph_timer_scopes()'::regprocedure AND a.grantee=0 AND a.privilege_type='EXECUTE') AS public`,[runtime]);
       assert.deepEqual(permissions.rows,[{runtime:true,unrelated:false,public:false}]);
       await definitionContract(pool);
+      await t.test('beta approvals, races, restart, scope and redaction', () => approvalContract({...settings,user:runtime}));
       await t.test('hosted worker signed request scopes and cross-tenant fencing', () => hostedWorkerContract(pool!));
       await t.test('beta durable graph timers, retries, deadlines, restart and competing processes', () => graphTimeContract({...settings,user:runtime}));
       await t.test('beta graph HTTP, claims, restart and parallel process completions', () => graphContract({...settings,user:runtime}));

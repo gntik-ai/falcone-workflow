@@ -1,3 +1,4 @@
+import { decideNode } from '../runs/decision.js';
 import type pg from 'pg';
 import { createTaskApi } from '../tasks/api.js';
 import type { ClaimOptions } from '../tasks/index.js';
@@ -50,7 +51,7 @@ export function createEngineApi<Context>(pool: pg.Pool, options: {
     let query: Record<string, string> | undefined = {};
     if (mark >= 0) {
       if (!readsWithQuery) return { status: 400, body: { reason: 'invalid_request' } };
-      query = parseQuery(request.path.slice(mark + 1), segments[3] === 'events' ? ['after', 'limit', 'wait', 'include'] : segments[3] === 'nodes' ? [] : ['flowRef', 'status', 'limit', 'cursor']);
+      query = parseQuery(request.path.slice(mark + 1), segments[3] === 'events' ? ['after', 'limit', 'wait', 'include'] : segments[3] === 'nodes' ? ['include'] : ['flowRef', 'status', 'limit', 'cursor']);
       if (!query) return { status: 400, body: { reason: 'invalid_request' } };
     }
     const runRoute = segments.length === 4 && segments[1] === 'runs' && !!segments[2] ? segments[3] : undefined;
@@ -83,8 +84,13 @@ export function createEngineApi<Context>(pool: pg.Pool, options: {
       if (result.status === 400) return result;
       contract = 'run'; schema = result.status === 200 ? 'RunEvents' : 'RunNotFound';
     } else if (request.method === 'GET' && runRoute === 'nodes') {
-      result = await getRunNodes(pool, scope, segments[2]!);
+      result = await getRunNodes(pool, scope, segments[2]!, query);
+      if (result.status === 400) return result;
       contract = 'run'; schema = result.status === 200 ? 'RunNodes' : 'RunNotFound';
+    } else if (request.method === 'POST' && segments.length === 6 && segments[1] === 'runs' && segments[3] === 'nodes' && segments[5] === 'decision' && segments[2] && segments[4]) {
+      if (!options.valid('run', 'DecisionRequest', request.body)) return { status: 400, body: { reason: 'invalid_request' } };
+      result = await decideNode(pool, scope, segments[2], segments[4], request.body);
+      contract = 'run'; schema = result.status === 200 ? 'DecisionReceipt' : result.status === 400 ? 'InvalidRequest' : result.status === 404 ? 'RunNotFound' : (result.body as Record<string, unknown>).reason === 'already_decided' ? 'AlreadyDecided' : 'NotWaiting';
     } else if (request.method === 'POST' && runRoute === 'cancel') {
       if (!options.valid('run', 'CancelRunRequest', controlBody)) return { status: 400, body: { reason: 'invalid_request' } };
       result = await cancelRun(pool, scope, segments[2]!, controlBody as { idempotencyKey: string; reason?: string });

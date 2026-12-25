@@ -39,7 +39,7 @@ export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope, onError:
         const timer = row.payload;
         const activation = prior?.activations[timer.nodeId];
         if (!prior || prior.status !== 'running' || !activation || activation.done || timer.operationId !== (timer.kind === 'scheduleToClose' ? activation.scheduleOperationId : activation.operationId)) return true;
-        if (!['wait','retry','scheduleToClose'].includes(timer.kind) && activation.phase !== 'task') return true;
+        if (!['approval','wait','retry','scheduleToClose'].includes(timer.kind) && activation.phase !== 'task') return true;
         const id = JSON.stringify([run.id, activation.operationId]);
         const occurrence = (await client.query<{state: Occurrence}>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key,id])).rows[0]?.state;
         const now = await databaseNow(client);
