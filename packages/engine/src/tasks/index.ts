@@ -40,7 +40,7 @@ export async function claimTask(pool: pg.Pool, scope: VerifiedScope, options: Cl
       FROM runs r JOIN tasks t ON (t.tenant_id,t.workspace_id,t.run_id)=(r.tenant_id,r.workspace_id,r.id)
       JOIN node_occurrences n ON (n.tenant_id,n.workspace_id,n.id)=(t.tenant_id,t.workspace_id,t.id)
       WHERE r.tenant_id=$1 AND r.workspace_id=$2 AND r.state->>'executionStatus'<>'terminal'
-      AND n.state->>'status'='ready' AND n.state->>'type'=ANY($3::text[])
+      AND n.state->>'status'='ready' AND n.state->>'cancelRequested' IS DISTINCT FROM 'true' AND n.state->>'type'=ANY($3::text[])
       AND (n.state->'retryPolicy' IS NULL OR n.state->'lease' IS NULL)
       AND (n.state->'lease' IS NULL OR (n.state->'lease'->>'until')::timestamptz <= clock_timestamp())
       ORDER BY (n.state->>'readyAt')::timestamptz NULLS FIRST,r.id,t.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED`, [scope.tenantId, scope.workspaceId, taskTypes])).rows[0];
@@ -50,7 +50,7 @@ export async function claimTask(pool: pg.Pool, scope: VerifiedScope, options: Cl
     const current = (await client.query<{ state: Occurrence; revision: string }>(`SELECT n.state,r.revision
       FROM runs r JOIN node_occurrences n ON (n.tenant_id,n.workspace_id,n.run_id)=(r.tenant_id,r.workspace_id,r.id)
       WHERE r.tenant_id=$1 AND r.workspace_id=$2 AND r.id=$3 AND n.id=$4
-      AND r.state->>'executionStatus'<>'terminal' AND n.state->>'status'='ready'
+      AND r.state->>'executionStatus'<>'terminal' AND n.state->>'status'='ready' AND n.state->>'cancelRequested' IS DISTINCT FROM 'true'
       AND (n.state->'retryPolicy' IS NULL OR n.state->'lease' IS NULL)
       AND (n.state->'lease' IS NULL OR (n.state->'lease'->>'until')::timestamptz<=clock_timestamp())`,
       [scope.tenantId, scope.workspaceId, row.run_id, JSON.stringify([row.run_id, row.operation_id])])).rows[0];
@@ -103,7 +103,7 @@ export async function beginTaskInvoke(pool: pg.Pool, scope: VerifiedScope, claim
     const occurrence = (await client.query<{state: Occurrence}>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key,JSON.stringify([claim.runId,claim.operationId])])).rows[0]?.state;
     if (occurrence?.graphNodeId && await deadlineExpired(client,scope,claim.runId,occurrence.graphNodeId)) return false;
     const result = await client.query(`UPDATE node_occurrences SET state=jsonb_set(state,'{lease,invokeStarted}','true')
-      WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4 AND state->>'status'='ready'
+      WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4 AND state->>'status'='ready' AND state->>'cancelRequested' IS DISTINCT FROM 'true'
       AND state->'lease'->>'token'=$5 AND (state->'lease'->>'until')::timestamptz>clock_timestamp()
       AND state->'lease'->>'invokeStarted'='false'
       AND EXISTS (SELECT 1 FROM attempts a JOIN tasks t ON
@@ -119,17 +119,17 @@ export async function heartbeatTask(pool: pg.Pool, scope: VerifiedScope, claim: 
   return transaction(pool, scope, async client => {
     const key = [scope.tenantId, scope.workspaceId, claim.runId];
     const current = (await client.query<{ state: { terminalOutcome: string } }>('SELECT state FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3 FOR UPDATE', key)).rows[0];
-    if (current?.state.terminalOutcome === 'cancelled' || current?.state.terminalOutcome === 'failed') {
-      // Cancelled work is not undone; the holder of the lease is told to stop. The same identity checks apply.
-      const held = await client.query(`SELECT 1 FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4 AND state->'lease'->>'token'=$5
-        AND ($6::boolean OR state->>'cancelRequested'='true')`,
-        [...key, JSON.stringify([claim.runId, claim.operationId]), claim.fencingToken, current.state.terminalOutcome === 'cancelled']);
-      return { accepted: false, cancelRequested: held.rowCount === 1 };
-    }
+    // A failure handler keeps the run active while earlier lease holders stop.
+    const stopped = (await client.query(`SELECT 1 FROM node_occurrences
+      WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4 AND state->'lease'->>'token'=$5
+      AND ($6::boolean OR state->>'cancelRequested'='true')`,
+      [...key,JSON.stringify([claim.runId,claim.operationId]),claim.fencingToken,current?.state.terminalOutcome === 'cancelled'])).rowCount === 1;
+    if (stopped || current?.state.terminalOutcome === 'cancelled' || current?.state.terminalOutcome === 'failed')
+      return {accepted:false,cancelRequested:stopped};
     const row = (await client.query<{ state: Occurrence }>(`SELECT n.state FROM node_occurrences n
       JOIN runs r ON (r.tenant_id,r.workspace_id,r.id)=(n.tenant_id,n.workspace_id,n.run_id)
       WHERE n.tenant_id=$1 AND n.workspace_id=$2 AND n.run_id=$3 AND n.id=$4
-      AND r.state->>'executionStatus'<>'terminal' AND n.state->>'status'='ready'
+      AND r.state->>'executionStatus'<>'terminal' AND n.state->>'status'='ready' AND n.state->>'cancelRequested' IS DISTINCT FROM 'true'
       AND n.state->'lease'->>'token'=$5 AND (n.state->'lease'->>'until')::timestamptz>clock_timestamp()
       AND EXISTS (SELECT 1 FROM attempts a JOIN tasks t ON
         (t.tenant_id,t.workspace_id,t.id)=(a.tenant_id,a.workspace_id,a.task_id)

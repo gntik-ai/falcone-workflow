@@ -67,3 +67,13 @@ test("approval decisions validate against the published consumer contract", () =
   assert.deepEqual(doc.paths["/runs/{runId}/nodes"].get.parameters.find((p: any) => p.name === "include").schema.enum, ["data"]);
   for (const name of ["ApprovalDecision", "DecisionRequest", "DecisionReceipt", "AlreadyDecided", "NotWaiting"]) assert.ok(doc.components.schemas[name]);
 });
+
+ test("failure handler additions match the published OpenAPI", () => {
+  for (const outcome of ["cancelled", "failed"]) assert.ok(valid("CancelReceipt", {runId:"r", executionStatus:"terminal", terminalOutcome:outcome}));
+  assert.equal(valid("CancelReceipt", {runId:"r", executionStatus:"terminal", terminalOutcome:"succeeded"}), false);
+  assert.ok(valid("RunNode", {nodeId:"failure", status:"done", output:{handled:true}}));
+  for (const name of ["CancelReceipt", "RunNode"]) {
+    const documented = JSON.parse(JSON.stringify(doc.components.schemas[name]).replaceAll("#/components/schemas/", "#/definitions/"));
+    assert.deepEqual(documented, schema.definitions[name]);
+  }
+});

@@ -8,23 +8,23 @@ export async function saveGraph(client: pg.PoolClient, scope: VerifiedScope, run
   await client.query(`INSERT INTO node_occurrences (tenant_id,workspace_id,run_id,id,state) VALUES ($1,$2,$3,$4,$5)
     ON CONFLICT (tenant_id,workspace_id,id) DO UPDATE SET state=EXCLUDED.state`,
     [scope.tenantId, scope.workspaceId, runId, graphStateId(runId), JSON.stringify(state)]);
-  // Tell lease holders closed by fail-fast to stop, as on explicit run cancellation.
-  const abortedItems = Object.values(state.activations).filter(a => a.aborted && a.mapIndex !== undefined).map(a => a.id);
-  if (abortedItems.length) await client.query(`UPDATE node_occurrences SET state=state || '{"cancelRequested":true}'::jsonb
+  // Preserve legacy map-only fail-fast marking unless run lifecycle controls are active.
+  const abortedNodes = Object.values(state.activations).filter(a => a.aborted && (a.mapIndex !== undefined || state.runDeadline !== undefined || state.failureStarted)).map(a => a.id);
+  if (abortedNodes.length) await client.query(`UPDATE node_occurrences SET state=state || '{"cancelRequested":true}'::jsonb
     WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND state->>'graphNodeId'=ANY($4::text[]) AND state->>'status'='ready'`,
-    [scope.tenantId, scope.workspaceId, runId, abortedItems]);
+    [scope.tenantId, scope.workspaceId, runId, abortedNodes]);
   // Retire deadlines from completed nodes/attempts, keeping the all-attempt deadline.
   const live = Object.values(state.activations).filter(a => !a.done);
   await client.query(`DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND payload IS NOT NULL
-    AND NOT (payload->>'operationId'=ANY($4::text[]) OR (payload->>'kind'='scheduleToClose' AND payload->>'operationId'=ANY($5::text[])))`,
-    [scope.tenantId, scope.workspaceId, runId, live.map(a => a.operationId).filter(Boolean), live.map(a => a.scheduleOperationId).filter(Boolean)]);
+    AND NOT ((payload->>'kind'='runTimeout' AND $6::boolean) OR (payload->>'kind'='failureTimeout' AND $7::boolean) OR payload->>'operationId'=ANY($4::text[]) OR (payload->>'kind'='scheduleToClose' AND payload->>'operationId'=ANY($5::text[])))`,
+    [scope.tenantId, scope.workspaceId, runId, live.map(a => a.operationId).filter(Boolean), live.map(a => a.scheduleOperationId).filter(Boolean), state.status === 'running' && !state.failureStarted, state.status === 'running' && !!state.failureStarted]);
 }
 export function graphView(runId: string, result: GraphResult): RunView {
   const activeTask = Object.values(result.state.activations).some(a => !a.done && a.phase === 'task');
   return { runId, acceptance: 'accepted', executionStatus: result.state.status === 'running' ? (activeTask ? 'running' : 'waiting') : 'terminal',
     terminalOutcome: result.state.status === 'running' ? 'none' : result.state.status === 'succeeded' ? 'succeeded' : result.state.status === 'cancelled' ? 'cancelled' : 'failed',
     ...(result.state.status === 'succeeded' ? { output: result.state.output } : {}),
-    ...(result.state.error ? { error: result.state.error } : {}) };
+    ...(result.state.status === 'failed' && result.state.error ? { error: result.state.error } : {}) };
 }
 export function graphTasks(result: GraphResult) {
   return result.commands.flatMap(command => command.kind === 'start_task' ? [{ operationId: command.operationId ?? command.nodeId,

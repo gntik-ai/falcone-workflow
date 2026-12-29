@@ -57,7 +57,8 @@
         "terminalOutcome": {
           "type": "string",
           "enum": [
-            "cancelled"
+            "cancelled",
+            "failed"
           ]
         }
       }
@@ -323,6 +324,9 @@
         },
         "decision": {
           "$ref": "#/definitions/ApprovalDecision"
+        },
+        "output": {
+          "description": "Failure handler result, included only when include=data is requested."
         }
       }
     },

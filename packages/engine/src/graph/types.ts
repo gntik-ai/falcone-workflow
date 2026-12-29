@@ -10,14 +10,14 @@ export type Node = { id: string; name?: string; description?: string } & (
   { type: 'branch'; arms: { when: string; next: string }[]; default?: string } |
   { type: 'parallel'; branches: string[]; next?: string });
 export interface InputField { type: 'string' | 'number' | 'boolean' | 'object' | 'array'; required?: boolean; default?: unknown; description?: string }
-export interface Graph { name?: string; description?: string; inputs?: Record<string, InputField>; nodes: Node[] }
+export interface Graph { timeout?: string; onFailure?: Extract<Node, {type: 'task'}>; name?: string; description?: string; inputs?: Record<string, InputField>; nodes: Node[] }
 export interface GraphPlan { interpreterVersion: 'beta-graph-v1'; graph: Graph }
 export interface RetryPolicy {
   maxAttempts?: number; initialInterval?: string; backoffCoefficient?: number; maximumInterval?: string;
   nonRetryableErrors?: string[]; retryAmbiguous?: boolean;
   timeouts?: { startToClose?: string; scheduleToClose?: string; heartbeat?: string };
 }
-export type TimerKind = 'approval' | 'wait' | 'retry' | 'scheduleToClose' | 'startToClose' | 'heartbeat' | 'lease';
+export type TimerKind = 'runTimeout' | 'failureTimeout' | 'approval' | 'wait' | 'retry' | 'scheduleToClose' | 'startToClose' | 'heartbeat' | 'lease';
 export interface GraphTimer { nodeId: string; operationId: string; kind: TimerKind; token?: string }
 export interface Activation {
   id: string; chainId: string; parent: string | null; pending: string[]; remaining: string[];
@@ -29,8 +29,10 @@ export interface Activation {
   scheduledAt?: number; scheduleOperationId?: string; deadline?: number;
   /** Closed by a failure elsewhere or by cancellation, never completed. */
   aborted?: boolean;
+  error?: unknown;
 }
 export interface GraphState {
+  runDeadline?: number; failureDeadline?: number; failureStarted?: boolean; originalError?: GraphState['error'];
   decisions?: Record<string, unknown>;
   counts?: Record<string, number>;
   input: Record<string, unknown>; nodes: Record<string, { output: unknown }>;

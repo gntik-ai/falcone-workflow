@@ -31,3 +31,9 @@ export const mapSchema = (taskSchema: object) => ({
     body: taskSchema,
   },
 });
+
+/** Run lifecycle fields extend only the runtime graph contract. */
+export const runLifecycleSchema = (taskSchema: {properties: Record<string, unknown>}) => ({
+  timeout: {type:'string'},
+  onFailure: {...taskSchema,properties:{...taskSchema.properties,next:false}},
+});

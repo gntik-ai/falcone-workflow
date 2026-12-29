@@ -11,7 +11,7 @@ export function inputType(value: unknown, field: InputField): boolean {
 }
 export function validateGraph(raw: unknown): Graph {
   const fail = (id: unknown): never => { throw new GraphDefinitionError(String(id ?? 'graph')); };
-  if (!object(raw) || !only(raw, ['inputs', 'nodes', 'name', 'description']) || !Array.isArray(raw.nodes) || !raw.nodes.length || raw.nodes.length > 200) fail('graph');
+  if (!object(raw) || !only(raw, ['inputs', 'nodes', 'name', 'description', 'timeout', 'onFailure']) || !Array.isArray(raw.nodes) || !raw.nodes.length || raw.nodes.length > 200) fail('graph');
   const graph = raw as unknown as Graph;
   if ((graph.name !== undefined && typeof graph.name !== 'string') || (graph.description !== undefined && typeof graph.description !== 'string')) fail('graph');
   if (graph.inputs !== undefined) {
@@ -19,6 +19,12 @@ export function validateGraph(raw: unknown): Graph {
     for (const [name, field] of Object.entries(graph.inputs)) {
       if (!object(field) || !only(field, ['type', 'required', 'default', 'description']) || !['string','number','boolean','object','array'].includes(field.type) || (field.description !== undefined && typeof field.description !== 'string') || (field.required !== undefined && typeof field.required !== 'boolean') || (Object.hasOwn(field, 'default') && !inputType(field.default, field))) fail(name);
     }
+  }
+  try { if (graph.timeout !== undefined) duration(graph.timeout, MAX_DURATION_MS); } catch { fail('timeout'); }
+  if (graph.onFailure !== undefined) {
+    const handler = graph.onFailure;
+    if (!object(handler) || handler.type !== 'task' || handler.next !== undefined || graph.nodes.some(n => object(n) && n.id === handler.id)) fail('onFailure');
+    validateGraph({nodes:[handler]});
   }
   const ids = new Set<string>();
   for (const node of graph.nodes) {

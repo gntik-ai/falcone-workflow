@@ -1,4 +1,4 @@
-import { approvalSchema, mapSchema, retryPolicySchema, waitSchema } from '../graph/schema.js';
+import { approvalSchema, mapSchema, runLifecycleSchema, retryPolicySchema, waitSchema } from '../graph/schema.js';
 import { TASK_TYPES } from '../graph/types.js';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -12,6 +12,7 @@ export async function loadContractValidator(contractsDir: string): Promise<Contr
   definition.definitions.GraphNode.oneOf[0].properties.taskType = { enum: TASK_TYPES };
   definition.definitions.GraphNode.oneOf[0].properties.retryPolicy = retryPolicySchema;
   definition.definitions.GraphNode.oneOf.push(waitSchema, approvalSchema, mapSchema(definition.definitions.GraphNode.oneOf[0]));
+  Object.assign(definition.definitions.Graph.properties, runLifecycleSchema(definition.definitions.GraphNode.oneOf[0]));
   const schema = JSON.parse(readFileSync(join(contractsDir, 'engine-run-v1/schema.json'), 'utf8')) as { $id: string; definitions: Record<string, unknown> };
   // Additive beta run controls; the pinned alpha artifacts are never edited.
   const controls = JSON.parse(readFileSync(join(contractsDir, 'engine-run-controls-v1/schema.json'), 'utf8')) as { definitions: Record<string, unknown> };
