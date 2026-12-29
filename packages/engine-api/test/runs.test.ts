@@ -38,7 +38,7 @@ function checkStart(doc: typeof contract) {
   for (const field of request.required) assert.ok(request.properties[field]);
   assert.equal(request.additionalProperties, false);
   assert.deepEqual(Object.values(start.responses).map((r: any) => r['x-start-variant']).sort(), ['acknowledged', 'idempotent_replay', 'idempotency_conflict', 'retryable_unavailable', 'unknown_plan_or_unsupported_version'].sort());
-  assert.deepEqual(doc.components.schemas.StartRejection.properties.reason.enum, ['unknown_plan', 'unsupported_version', 'invalid_input']);
+  assert.deepEqual(doc.components.schemas.StartRejection.properties.reason.enum, ['unknown_plan', 'unsupported_version', 'invalid_input', 'start_expired']);
   assert.deepEqual(start.responses['201']['x-commit-boundary'], {
     database: 'PostgreSQL', transaction: 'single', beforeAcknowledgement: true,
     records: ['run', 'pinned_plan', 'first_ready_work', 'audit_event', 'idempotency_record'],

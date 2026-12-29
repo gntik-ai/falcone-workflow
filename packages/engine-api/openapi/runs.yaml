@@ -205,6 +205,11 @@
           "input": {
             "type": "object",
             "additionalProperties": {}
+          },
+          "startBefore": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Latest acceptance time, exclusive. Compared verbatim for idempotency."
           }
         }
       },
@@ -240,7 +245,8 @@
             "enum": [
               "unknown_plan",
               "unsupported_version",
-              "invalid_input"
+              "invalid_input",
+              "start_expired"
             ]
           },
           "field": {

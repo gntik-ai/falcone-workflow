@@ -12,6 +12,7 @@ export type StartRunRequest = {
   "labels"?: Record<string, string>;
   "attributes"?: Record<string, StartAttribute>;
   "input"?: Record<string, unknown>;
+  "startBefore"?: string;
 };
 
 export type RunReceipt = {
@@ -20,7 +21,7 @@ export type RunReceipt = {
 };
 
 export type StartRejection = {
-  "reason": "unknown_plan" | "unsupported_version" | "invalid_input";
+  "reason": "unknown_plan" | "unsupported_version" | "invalid_input" | "start_expired";
   "field"?: string;
 };
 

@@ -68,10 +68,13 @@ export function createEngineApi<Context>(pool: pg.Pool, options: {
     } else if (request.method === 'POST' && request.path === '/runs') {
       const checkedBody = request.body && typeof request.body === 'object' && !Array.isArray(request.body) && Object.hasOwn(request.body, 'input')
         ? { ...request.body, input: {} } : request.body;
-      if (!options.valid('run', 'StartRunRequest', checkedBody)) return { status: 400, body: { reason: 'invalid_request' } };
+      const deadline = !!request.body && typeof request.body === 'object' && Object.hasOwn(request.body, 'startBefore');
+      if (!options.valid('run', deadline ? 'DeadlineStartRequest' : 'StartRunRequest', checkedBody) ||
+        (deadline && !validStartBefore((request.body as StartRunRequest).startBefore))) return { status: 400, body: { reason: 'invalid_request' } };
       result = await startRun(pool, scope, request.body as StartRunRequest);
       if (result.status === 400) return result;
-      contract = 'run'; schema = result.status < 300 ? 'RunReceipt' : result.status === 409 ? 'IdempotencyConflict' : 'StartRejection';
+      contract = 'run'; schema = result.status < 300 ? 'RunReceipt' : result.status === 409 ? 'IdempotencyConflict' :
+        (result.body as { reason: string }).reason === 'start_expired' ? 'DeadlineStartRejection' : 'StartRejection';
     } else if (request.method === 'GET' && segments.length === 3 && segments[1] === 'runs' && segments[2]) {
       result = await getRun(pool, scope, segments[2]);
       contract = 'run'; schema = result.status === 200 ? 'RunView' : 'RunNotFound';
@@ -181,4 +184,17 @@ function parseQuery(source: string, allowed: string[]): Record<string, string> |
     result[name] = value;
   }
   return result;
+}
+
+/** Calendar-aware RFC 3339 validation; AJV format checks are disabled in the pinned loader. */
+function validStartBefore(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:[Zz]|[+-](\d{2}):(\d{2}))$/.exec(value);
+  if (!m) return false;
+  const [, year, month, day, hour, minute, second, oh, om] = m;
+  const y = Number(year), mo = Number(month), d = Number(day);
+  const days = [31, y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return mo >= 1 && mo <= 12 && d >= 1 && d <= days[mo - 1]!
+    && Number(hour) <= 23 && Number(minute) <= 59 && Number(second) <= 60
+    && Number(oh ?? 0) <= 23 && Number(om ?? 0) <= 59;
 }
