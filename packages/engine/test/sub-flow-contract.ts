@@ -20,7 +20,21 @@ import { loadContractValidator } from '../src/alpha/validator.js';
 export async function subFlowContract(settings: ConnectionSettings, t: TestContext) {
   const scope = { tenantId: 'sub-flow', workspaceId: 'w', actorSubject: 'operator' };
   const sibling = { ...scope, workspaceId: 'other' };
-  let pool = new pg.Pool({ ...settings, max: 4 });
+  const connectionsClosed: Promise<void>[] = [];
+  const openPool = () => {
+    const pool = new pg.Pool({ ...settings, max: 4 });
+    pool.on('connect', client => {
+      connectionsClosed.push(new Promise<void>(resolve => client.once('end', resolve)));
+    });
+    return pool;
+  };
+  let pool = openPool();
+  const closePool = async () => {
+    await pool.end();
+    // pg-pool can finish end() before every idle client's socket has closed.
+    // Wait for the clients too, before restart or DROP DATABASE WITH (FORCE).
+    await Promise.all(connectionsClosed);
+  };
   const valid = await loadContractValidator(resolve('../engine-api/contracts'));
   const api = () => createEngineApi(pool, { valid, async authenticate() { return scope; } });
   let serial = 0;
@@ -172,9 +186,9 @@ export async function subFlowContract(settings: ConnectionSettings, t: TestConte
       const until = async (done: () => Promise<boolean>) => { for (let i = 0; i < 200 && !await done(); i++) await sleep(50); assert(await done()); };
       let stop = startTimerLoop(pool);
       await until(async () => (await children(id)).length === 1);
-      await stop(); await pool.end();
+      await stop(); await closePool();
       // The child finishes while no timer loop runs; a new engine picks the wake-up from PostgreSQL.
-      pool = new pg.Pool({ ...settings, max: 4 });
+      pool = openPool();
       assert.equal(await complete((await claim())!, 'kept'), 'committed');
       stop = startTimerLoop(pool);
       try { await until(async () => (await view(id)).executionStatus === 'terminal'); } finally { await stop(); }
@@ -340,5 +354,5 @@ export async function subFlowContract(settings: ConnectionSettings, t: TestConte
       assert.equal((await getRunNodes(pool, sibling, child)).status, 404);
       assert.equal((await getRun(pool, sibling, child)).status, 404);
     });
-  } finally { await pool.end(); }
+  } finally { await closePool(); }
 }
