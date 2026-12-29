@@ -93,7 +93,8 @@ events. Each node kind has its own module. The host executes the complete
 transition in an exclusive lease from a pool of at most two reusable workers,
 warmed before evaluation and acquired lazily for live due timers. Alpha starts and
 completions never acquire a graph worker. One 5 second infrastructure deadline
-and one 8 MiB JSON UTF-8 result budget cover all nodes of a transition. A timeout
+covers the transition. An 8 MiB JSON UTF-8 expression result budget is shared
+by ordinary graph nodes; each map item input has an independent 8 MiB budget. A timeout
 or worker crash terminates that worker and throws a retryable infrastructure
 error, rolling back the transaction without changing the run. Interpreter
 failures settle activations and discard all pending start-task commands. An exhausted or non-retryable task
@@ -232,3 +233,37 @@ Events include `node.waiting` and `node.decided`; decision actor/time are visibl
 without data. Nodes expose a `decision` object. Comments in events and nodes are
 returned only with `include=data` (`GET /runs/{id}/nodes?include=data` is supported).
 Falcone owns authorization to decide; this endpoint verifies identity and scope.
+
+Map pumps box shared input and node context once, reusing it across item expressions.
+Each item has an independent 8 MiB evaluation result budget, so a sibling cannot
+exhaust it. A pump starts at most 10 concurrent tasks and examines at most 200
+items (including synchronous evaluation failures); the unchanged 5 second worker
+deadline bounds the whole transition. Retained map results are limited to 1 MiB.
+
+RC 1 maps use `type: "map"`, a CEL `collection` expression, `maxItems` (1–200),
+`maxConcurrency` (1–10), `failurePolicy: {mode: "continue" | "fail-fast"}`,
+and a single task `body` without `next`. The map itself may have `next`.
+Body inputs have `item` and zero-based `index` alongside `input` and `nodes`.
+Maps may appear in parallel branches; map bodies cannot contain flows or maps.
+
+The collection is evaluated once and persisted before dispatch. Non-list values
+fail with `MAP_COLLECTION_NOT_LIST`; lists exceeding `maxItems` fail with
+`MAP_MAX_ITEMS_EXCEEDED`, before dispatching any item. Empty lists succeed.
+Results are `{items: [...]}` in collection order. Continue places `{error:{code}}`
+at a failed item's index. Fail-fast closes outstanding activations and fails the
+run with the first item's error and `index`; terminal-run fencing rejects late
+results and prevents further claims, just as cancellation does.
+
+Each active item has its own stable occurrence, operation identity, retries,
+deadlines and worker lease. Completed activations are compacted into the ordered
+result array, so restart dispatches only remaining items. State uses the existing
+scoped graph occurrence and needs no database migration. Existing plan versions
+and graph behavior are preserved.
+
+The combined JSON UTF-8 map item results are limited to 1 MiB (including array
+overhead). Exceeding this bound fails the run with `MAP_RESULT_TOO_LARGE` and
+the map node id and item `index`, under either failure policy. This bounds
+retained results before worker memory or transition result limits are reached.
+Input evaluation failures (including oversized input or missing actionId) follow
+the item failure policy with `INVALID_EXPRESSION`. Fail-fast item errors expose
+the published map node id as `nodeId`, alongside the zero-based `index`.

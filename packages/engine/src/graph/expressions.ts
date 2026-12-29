@@ -32,8 +32,8 @@ export function checkTemplates(value: unknown): void {
   else if (Array.isArray(value)) value.forEach(checkTemplates);
   else if (value !== null && typeof value === 'object') Object.values(value).forEach(checkTemplates);
 }
-/** The entire interpreter transition runs in a killable worker. This counter is shared by all nodes. */
-export function evaluation(): Evaluation {
+/** The entire interpreter transition runs in a killable worker. Graph nodes share this counter; each map task input has its own evaluator. */
+export function evaluation(cache?: WeakMap<object, unknown>): Evaluation {
   let bytes = 0;
   const measure = (value: unknown) => {
     const json = JSON.stringify(value);
@@ -42,7 +42,7 @@ export function evaluation(): Evaluation {
     if (bytes > RESULT_BYTES) throw new Error('INVALID_EXPRESSION');
     return value;
   };
-  const expression = (source: string, context: Record<string, unknown>) => measure(evaluate(source, context));
+  const expression = (source: string, context: Record<string, unknown>) => measure(evaluate(source, context, cache));
   const visit = (value: unknown, context: Record<string, unknown>): unknown => {
     if (typeof value === 'string') {
       const tokens = parts(value);
