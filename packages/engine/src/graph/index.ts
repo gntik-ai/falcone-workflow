@@ -11,7 +11,7 @@ import type { Activation, Evaluation, GraphEvent, GraphPlan, GraphResult, GraphS
 export * from './types.js';
 export { validateGraph, runInput } from './validate.js';
 /** Pure state machine. Production calls this inside a bounded worker, never on the event loop. */
-export function interpret(plan: GraphPlan, previous: GraphState | undefined, event: GraphEvent, evaluator: Evaluation = evaluation()): GraphResult {
+function transition(plan: GraphPlan, previous: GraphState | undefined, event: GraphEvent, evaluator: Evaluation = evaluation(), entry?: string): GraphResult {
   const state: GraphState = previous ? structuredClone(previous) : { input: event.kind === 'start' ? event.input : {}, nodes: {}, activations: {}, status: 'running' };
   const result: GraphResult = { state, commands: [], events: [] };
   if (state.status !== 'running') return result;
@@ -21,11 +21,12 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
     result.events.push(event); evaluator.observe?.(event); return event;
   };
   const now = event.now ?? 0;
-  const nodes = new Map(plan.graph.nodes.map(n => [n.id, n]));
+  const definitions = [...plan.graph.nodes, ...(plan.graph.onFailure ? [plan.graph.onFailure] : [])];
+  const nodes = new Map(definitions.map(n => [n.id, n]));
   // Item ids are stable, disjoint from all definition ids, and recoverable after restart.
   const itemId = (id: string, index: number) => {
     let key = JSON.stringify(['map', id, index]);
-    while (plan.graph.nodes.some(n => n.id === key)) key = JSON.stringify([key]);
+    while (definitions.some(n => n.id === key)) key = JSON.stringify([key]);
     return key;
   };
   for (const node of plan.graph.nodes) if (node.type === 'map') {
@@ -39,8 +40,8 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
     const activation = state.activations[node.id]!;
     if (!activation.done && activation.phase === undefined) activation.phase = 'task';
   }
-  let current = event.kind === 'start' ? plan.graph.nodes[0]!.id : event.nodeId;
-  const context = (bare = false) => ({ ...(bare ? state.nodes : {}), input: state.input, nodes: state.nodes });
+  let current = event.kind === 'start' ? entry ?? plan.graph.nodes[0]!.id : event.nodeId;
+  const context = (bare = false) => ({ ...(bare ? state.nodes : {}), input: state.input, nodes: state.nodes, ...(state.originalError ? {error: {code: state.originalError.code, nodeId: state.originalError.nodeId}} : {}) });
   const pumping = new Set<string>();
   const pumpContexts = new Map<string, WeakMap<object, unknown>>();
   const end = (activation: Activation) => {
@@ -48,6 +49,7 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
     const node = nodes.get(activation.id)!;
     if ('next' in node && node.next) { start(node.next, activation.parent, activation.output, activation.chainId); return; }
     if (!activation.parent) {
+      if (state.failureStarted) { settleFailure(result, state.originalError!.code, state.originalError!.nodeId); return; }
       state.status = 'succeeded'; state.output = activation.output ?? null;
       result.commands.push({ kind: 'finish', output: state.output }); return;
     }
@@ -201,6 +203,11 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
           end(activation); return;
         }
       }
+      if (state.failureStarted) {
+        activation.error = error ?? {code:'TASK_FAILED'};
+        activation.output = {error:activation.error};
+        Object.defineProperty(state.nodes, activation.id, {value:{output:activation.output},enumerable:true,writable:true,configurable:true});
+      }
       const failureNodeId = activation.mapIndex === undefined ? activation.id : activation.parent!;
       settleFailure(result, 'TASK_FAILED', failureNodeId);
       if (activation.mapIndex !== undefined) result.state.error!.index = activation.mapIndex!;
@@ -209,7 +216,7 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
   };
 
   try {
-    if (event.kind === 'start') start(plan.graph.nodes[0]!.id, null);
+    if (event.kind === 'start') start(entry ?? plan.graph.nodes[0]!.id, null);
     else {
       const activation = Object.hasOwn(state.activations, event.nodeId) ? state.activations[event.nodeId] : undefined;
       if (!activation || activation.done) return result;
@@ -242,6 +249,56 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
         activation.output = event.output; end(activation);
       }
     }
-  } catch { settleFailure(result, 'INVALID_EXPRESSION', current); }
+  } catch {
+    if (state.failureStarted) {
+      const activation = state.activations[current];
+      if (activation) {
+        activation.error = {code:'INVALID_EXPRESSION'}; activation.output = {error:activation.error};
+        Object.defineProperty(state.nodes, current, {value:{output:activation.output},enumerable:true,writable:true,configurable:true});
+      }
+    }
+    settleFailure(result, 'INVALID_EXPRESSION', current);
+  }
+  return result;
+}
+
+/** Durable run-level lifecycle; the run lock serializes deadlines with completions. */
+export function interpret(plan: GraphPlan, previous: GraphState | undefined, event: GraphEvent, evaluator: Evaluation = evaluation()): GraphResult {
+  const now = event.now ?? 0;
+  let prior = previous;
+  let result: GraphResult;
+  if (!previous && event.kind === 'start' && plan.graph.timeout !== undefined && duration(plan.graph.timeout) === 0) {
+    result = settleFailure({state:{input:event.input,nodes:{},activations:{},status:'running',runDeadline:now},commands:[],events:[]},'RUN_TIMEOUT','');
+  } else if (prior?.status === 'running' && (prior.failureStarted ? now >= (prior.failureDeadline ?? Infinity) : now >= (prior.runDeadline ?? Infinity))) {
+    prior = structuredClone(prior);
+    if (prior.failureStarted) {
+      const activation = prior.activations[plan.graph.onFailure!.id]!;
+      activation.error = {code:'FAILURE_HANDLER_TIMEOUT'}; activation.output = {error:activation.error};
+      Object.defineProperty(prior.nodes, activation.id, {value:{output:activation.output},enumerable:true,writable:true,configurable:true});
+    }
+    result = settleFailure({state:prior,commands:[],events:[]}, prior.failureStarted ? 'FAILURE_HANDLER_TIMEOUT' : 'RUN_TIMEOUT', prior.failureStarted ? plan.graph.onFailure!.id : '');
+  } else {
+    result = transition(plan, prior, event, evaluator, prior?.failureStarted ? plan.graph.onFailure?.id : undefined);
+    if (!previous && event.kind === 'start' && plan.graph.timeout !== undefined) {
+      // PostgreSQL's clock has sub-millisecond precision; timer Dates do not.
+      result.state.runDeadline = Math.ceil(now + duration(plan.graph.timeout));
+      if (result.state.status === 'running') result.commands.push({kind:'timer',id:JSON.stringify(['','runTimeout']),dueAt:result.state.runDeadline,payload:{nodeId:'',operationId:'',kind:'runTimeout'}});
+    }
+  }
+  if (result.state.status === 'failed' && plan.graph.onFailure && !result.state.failureStarted) {
+    const originalError = result.state.error!;
+    result.state.originalError = originalError;
+    result.state.failureStarted = true;
+    result.state.failureDeadline = Math.ceil(now + 600_000);
+    result.state.status = 'running';
+    // A failure may have exhausted the normal transition's expression budget.
+    const handlerEvaluation = evaluation();
+    if (evaluator.observe) handlerEvaluation.observe = evaluator.observe;
+    const handler = transition(plan, result.state, {kind:'start',input:result.state.input,now}, handlerEvaluation, plan.graph.onFailure.id);
+    handler.events.unshift(...result.events);
+    result = handler;
+    if (result.state.status === 'running') result.commands.push({kind:'timer',id:JSON.stringify(['','failureTimeout']),dueAt:result.state.failureDeadline!,payload:{nodeId:'',operationId:'',kind:'failureTimeout'}});
+  }
+  if (result.state.failureStarted) result.state.error = result.state.originalError!;
   return result;
 }

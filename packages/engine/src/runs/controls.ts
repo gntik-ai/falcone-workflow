@@ -129,7 +129,7 @@ export async function listRuns(pool: pg.Pool, scope: VerifiedScope, query: Recor
     ...(rows.length > limit && last ? { nextCursor: encodeCursor([last.created, last.id]) } : {}) } };
 }
 
-export interface NodeView { nodeId: string; status: NodeStatus; attempt?: number; startedAt?: string; endedAt?: string; decision?: unknown }
+export interface NodeView { nodeId: string; status: NodeStatus; attempt?: number; startedAt?: string; endedAt?: string; decision?: unknown; output?: unknown }
 export async function getRunNodes(pool: pg.Pool, scope: VerifiedScope, runId: string, query: Record<string,string> = {}): Promise<
   { status: 200; body: { runId: string; nodes: NodeView[] } } | NotFound | BadRequest> {
   if (query.include !== undefined && query.include !== 'data') return badRequest;
@@ -161,17 +161,17 @@ export async function getRunNodes(pool: pg.Pool, scope: VerifiedScope, runId: st
          AND (state->'lease'->>'until')::timestamptz>clock_timestamp()`, [scope.tenantId, scope.workspaceId, runId])).rows.map(r => r.node));
       const failing = new Set<string>();
       for (let id: string | null | undefined = state?.error?.nodeId; id && Object.hasOwn(state!.activations, id) && !failing.has(id); id = state!.activations[id]!.parent) failing.add(id);
-      return { status: 200, body: { runId, nodes: plan.graph.nodes.map((node): NodeView => {
+      return { status: 200, body: { runId, nodes: [...plan.graph.nodes, ...(plan.graph.onFailure ? [plan.graph.onFailure] : [])].map((node): NodeView => {
         const activation = state && Object.hasOwn(state.activations, node.id) ? state.activations[node.id] : undefined;
         let status: NodeStatus;
         if (!activation) status = unreached;
-        else if (activation.done) status = !activation.aborted ? 'done' : failing.has(node.id) ? 'failed' : 'cancelled';
+        else if (activation.done) status = !activation.aborted ? 'done' : failing.has(node.id) || activation.error !== undefined ? 'failed' : 'cancelled';
         else if (activation.phase === 'approval' || activation.phase === 'wait' || activation.phase === 'retry') status = 'waiting';
         else if (activation.phase === 'task') status = leased.has(node.id) ? 'running' : 'ready';
         else status = 'running';
         const decision = node.type === 'approval' && activation?.done && !activation.aborted && activation.output ? {...activation.output as Record<string,unknown>} : undefined;
         if (decision && query.include !== 'data') delete decision.comment;
-        return { nodeId: node.id, status, ...(decision ? {decision} : {}), ...(activation?.attempt !== undefined ? { attempt: activation.attempt } : {}), ...times.get(node.id) };
+        return { nodeId: node.id, status, ...(decision ? {decision} : {}), ...(activation?.attempt !== undefined ? { attempt: activation.attempt } : {}), ...(query.include === 'data' && node.id === plan.graph.onFailure?.id && activation?.output !== undefined ? {output:activation.output} : {}), ...times.get(node.id) };
       }) } };
     }
     // Alpha sequence: operation ids are the nodes.
@@ -210,7 +210,8 @@ export async function cancelRun(pool: pg.Pool, scope: VerifiedScope, runId: stri
       const graph = (await client.query<{ state: GraphState }>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, graphStateId(runId)])).rows[0]?.state;
       if (graph) {
         for (const activation of Object.values(graph.activations)) if (!activation.done) { activation.done = true; activation.aborted = true; events.push({ kind: 'node.ended', nodeId: activation.id, outcome: 'cancelled' }); }
-        graph.status = 'cancelled';
+        graph.status = graph.failureStarted ? 'failed' : 'cancelled';
+        if (graph.failureStarted) { state.terminalOutcome = 'failed'; state.error = graph.originalError; }
         await saveGraph(client, scope, runId, graph);
       }
     }
@@ -218,7 +219,7 @@ export async function cancelRun(pool: pg.Pool, scope: VerifiedScope, runId: stri
     await applyTransition(client, scope, { runId, expectedRevision: BigInt(run.revision), state, events, tasks: [], timers: [], outbox: [], audit: [] }, { async append() {} });
     // Nothing more is handed out and no timer may fire for this run.
     await client.query('DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3', key);
-    return remember(200, { runId, executionStatus: 'terminal', terminalOutcome: 'cancelled' });
+    return remember(200, { runId, executionStatus: 'terminal', terminalOutcome: state.terminalOutcome });
   });
 }
 

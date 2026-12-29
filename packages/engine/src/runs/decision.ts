@@ -32,7 +32,7 @@ export async function decideNode(pool: pg.Pool, scope: DefinitionScope, runId: s
     if (run.state.executionStatus === 'terminal' || !a || a.done || a.phase !== 'approval') return {status:409,body:{reason:'not_waiting'}};
     const now = await databaseNow(client);
     // An expired durable deadline wins even before the dispatcher polls it.
-    const expired = a.nextAt !== undefined && now >= a.nextAt;
+    const expired = (a.nextAt !== undefined && now >= a.nextAt) || (prior.runDeadline !== undefined && now >= prior.runDeadline);
     worker = await prepareGraphWorker();
     const output = {approved:r.approved,comment:r.comment ?? null,decidedBy:scope.actorSubject,decidedAt:new Date(now).toISOString()};
     const result = await worker.transition(plan,prior,expired

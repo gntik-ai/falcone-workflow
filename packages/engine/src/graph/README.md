@@ -267,3 +267,42 @@ retained results before worker memory or transition result limits are reached.
 Input evaluation failures (including oversized input or missing actionId) follow
 the item failure policy with `INVALID_EXPRESSION`. Fail-fast item errors expose
 the published map node id as `nodeId`, alongside the zero-based `index`.
+
+RC 1 run lifecycle fields are optional:
+
+```json
+{
+  "timeout": "P1D",
+  "nodes": [{"id":"work","type":"task","taskType":"http.request"}],
+  "onFailure": {
+    "id":"reportFailure","type":"task","taskType":"http.request",
+    "input":{"code":"${error.code}","nodeId":"${error.nodeId}"},
+    "retryPolicy":{"maxAttempts":3,"initialInterval":"PT5S"}
+  }
+}
+```
+
+`timeout` is a fixed ISO 8601 duration of at most 30 days, counted from the
+run's database start clock. At expiry no new work is admitted, open work receives
+the cancellation signal, and the run fails with `RUN_TIMEOUT` (`nodeId: ""`
+identifies this run-level error). The run lock serializes expiry with completion;
+a deadline reached at the completion clock wins. Waits, approvals and retry pauses
+count toward this deadline.
+
+`onFailure` is a detached task with a distinct ID and no `next`. It is scheduled
+once on failure, including expression errors and run timeouts, never on success
+or cancellation. Its expressions receive `input`, `nodes`, and `error` containing
+`code` and `nodeId`. Its retry policy applies within an independent ten minute
+all-attempt deadline. The run stays active while the handler runs and ends failed
+with the original error regardless of the handler's outcome. The public run view
+exposes that error only after the run ends failed. This is once-only
+durable scheduling; external task execution retains the usual at-least-once
+contract and connector idempotency requirements.
+
+The handler appears in the run's nodes; `include=data` exposes its output or
+error result. Cancellation during the handler stops it and preserves the original
+failure; the cancel receipt reports `terminalOutcome: failed`, including on an
+idempotent replay. The published run-controls schema and generated types include
+this outcome and the optional node `output` field. Reruns get fresh deadlines and handler state. All lifecycle state and
+timers use existing tenant-scoped records; no migration is required. Definitions
+without these fields keep their existing behavior.

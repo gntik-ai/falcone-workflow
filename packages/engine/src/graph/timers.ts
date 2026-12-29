@@ -38,10 +38,12 @@ export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope, onError:
         const prior = (await client.query<{state: GraphState}>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, graphStateId(run.id)])).rows[0]?.state;
         const timer = row.payload;
         const activation = prior?.activations[timer.nodeId];
-        if (!prior || prior.status !== 'running' || !activation || activation.done || timer.operationId !== (timer.kind === 'scheduleToClose' ? activation.scheduleOperationId : activation.operationId)) return true;
-        if (!['approval','wait','retry','scheduleToClose'].includes(timer.kind) && activation.phase !== 'task') return true;
-        const id = JSON.stringify([run.id, activation.operationId]);
-        const occurrence = (await client.query<{state: Occurrence}>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key,id])).rows[0]?.state;
+        const global = timer.kind === 'runTimeout' || timer.kind === 'failureTimeout';
+        if (global && (!prior || prior.status !== 'running' || (timer.kind === 'runTimeout' ? prior.failureStarted : !prior.failureStarted))) return true;
+        if (!global && (!prior || prior.status !== 'running' || !activation || activation.done || timer.operationId !== (timer.kind === 'scheduleToClose' ? activation.scheduleOperationId : activation.operationId))) return true;
+        if (!global && !['approval','wait','retry','scheduleToClose'].includes(timer.kind) && activation?.phase !== 'task') return true;
+        const id = JSON.stringify([run.id, activation?.operationId]);
+        const occurrence = global ? undefined : (await client.query<{state: Occurrence}>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key,id])).rows[0]?.state;
         const now = await databaseNow(client);
         if (timer.token && (!occurrence?.lease || occurrence.lease.token !== timer.token || occurrence.status !== 'ready')) return true;
         // A renewal moves the same durable row, so expired lease/heartbeat events cannot survive renewal.
@@ -83,9 +85,16 @@ export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope, onError:
               result = settleFailure({state:{status:'running',input:{},nodes:{},activations:{}},commands:[],events:[]},'TIMER_TRANSITION_FAILED',row.payload.nodeId);
               result.events.push({kind:'task.failed',nodeId:row.payload.nodeId,error:{code:'TIMER_TRANSITION_FAILED'}});
             }
-            await applyTransition(client,scope,{runId:run.id,expectedRevision:BigInt(run.revision),state:graphView(run.id,result),events:result.events,tasks:[],timers:[],outbox:[],audit:[]},{async append() {}});
+            const plan = (await client.query<{plan:GraphPlan}>('SELECT plan FROM pinned_plans WHERE tenant_id=$1 AND workspace_id=$2 AND hash=$3',[scope.tenantId,scope.workspaceId,run.plan_hash])).rows[0]?.plan;
+            if (plan?.graph?.onFailure && !result.state.failureStarted) {
+              await worker?.close(); worker = await prepare();
+              const events = result.events;
+              result = await worker.transition(plan,result.state,{kind:'timer',nodeId:row.payload.nodeId,operationId:row.payload.operationId,timerKind:row.payload.kind,now:await databaseNow(client)});
+              result.events.unshift(...events);
+            }
+            await applyTransition(client,scope,{runId:run.id,expectedRevision:BigInt(run.revision),state:graphView(run.id,result),events:result.events,tasks:graphTasks(result),timers:graphTimers(result),outbox:[],audit:[]},{async append() {}});
             await saveGraph(client,scope,run.id,result.state);
-            await client.query('DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3',key);
+            await client.query('DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4',[...key,row.id]);
             await client.query('UPDATE tasks SET lease_generation=lease_generation+1 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3',key);
             gaveUp = true;
           } catch {
@@ -137,6 +146,6 @@ export function startTimerLoop(pool: pg.Pool, scopeOrError?: VerifiedScope | ((c
 /** Shared deadline guard for claim, invoke, heartbeat and completion under the run lock. */
 export async function deadlineExpired(client: pg.PoolClient, scope: VerifiedScope, runId: string, nodeId: string): Promise<boolean> {
   return (await client.query(`SELECT 1 FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3
-    AND payload IS NOT NULL AND payload->>'nodeId'=$4 AND payload->>'kind'=ANY($5::text[])
+    AND payload IS NOT NULL AND ((payload->>'nodeId'=$4 AND payload->>'kind'=ANY($5::text[])) OR payload->>'kind' IN ('runTimeout','failureTimeout'))
     AND due_at<=clock_timestamp() LIMIT 1`, [scope.tenantId,scope.workspaceId,runId,nodeId,['startToClose','scheduleToClose','heartbeat']])).rowCount !== 0;
 }

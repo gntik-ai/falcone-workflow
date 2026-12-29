@@ -18,6 +18,7 @@ export interface TaskCompletion {
 }
 export interface Occurrence {
   graphNodeId?: string;
+  cancelRequested?: boolean;
   attempt?: number;
   retryPolicy?: import('../graph/types.js').RetryPolicy;
   status: 'ready' | 'done' | 'failed';
@@ -47,6 +48,7 @@ export async function completeTask(pool: pg.Pool, scope: VerifiedScope, completi
     const id = JSON.stringify([completion.runId, completion.operationId]);
     const occurrence = (await client.query<{ state: Occurrence }>(
       'SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, id])).rows[0]?.state;
+    if (occurrence?.cancelRequested) return {status:'stale'};
     if (occurrence?.graphNodeId && await deadlineExpired(client,scope,completion.runId,occurrence.graphNodeId)) return { status: 'stale' };
     if (occurrence?.lease) {
       const valid = await client.query<{ valid: boolean }>('SELECT $1::timestamptz > clock_timestamp() AS valid', [occurrence.lease.until]);
