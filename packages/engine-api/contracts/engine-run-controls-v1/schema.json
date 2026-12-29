@@ -469,6 +469,157 @@
           ]
         }
       }
+    },
+    "DeadlineStartRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "idempotencyKey",
+        "flowRef",
+        "definitionVersion",
+        "compiledPlanHash"
+      ],
+      "properties": {
+        "idempotencyKey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "flowRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "definitionVersion": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Published immutable definition version."
+        },
+        "compiledPlanHash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "description": "Pinned compiled plan for this flow and published version."
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "value"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "string"
+                    ]
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "value"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "number"
+                    ]
+                  },
+                  "value": {
+                    "type": "number"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "value"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "boolean"
+                    ]
+                  },
+                  "value": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "value"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "datetime"
+                    ]
+                  },
+                  "value": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "input": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "startBefore": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Latest acceptance time, exclusive. Compared verbatim for idempotency."
+        }
+      }
+    },
+    "DeadlineStartRejection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "unknown_plan",
+            "unsupported_version",
+            "invalid_input",
+            "start_expired"
+          ]
+        },
+        "field": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     }
   }
 }

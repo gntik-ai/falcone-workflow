@@ -185,3 +185,13 @@ pinned run contract at load time; the pinned alpha files are untouched).
   scope and gets its own execution authority, never the old run's. `409 rerun_unavailable`
   for runs whose start request was not retained (started before migration 008 without a
   start record).
+
+`POST /runs` accepts optional `startBefore`, an RFC 3339 timestamp with an explicit
+zone. Acceptance uses the database clock after acquiring the start idempotency
+lock. At or after that time a new start returns 422 `start_expired` without
+writing any records. An identical accepted start still returns its run after the
+deadline. The field is compared as sent: `10:00:00Z` and `10:00:00+00:00`
+(with the same date) conflict under the same key. Reruns do not inherit this
+deadline. Omitting it preserves the existing stored request and response.
+The additive run-controls contract defines `DeadlineStartRequest` and
+`DeadlineStartRejection`; the immutable alpha pins remain unchanged.

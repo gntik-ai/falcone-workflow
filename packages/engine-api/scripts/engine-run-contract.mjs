@@ -14,11 +14,12 @@ function pins(m) {
   assert.equal(m.version, 'v1');
   assert.equal(m.sourceCommit, '670d44ab9f591e2235652f951c43e601caa92170');
   assert.equal(Object.keys(m.files).length, 8);
-  // The manifest records historical implementation evidence, not a freeze on runtime fixes.
-  // Preserve those exact source bytes offline; contract/schema/fixture paths stay live.
+  // The manifest records historical implementation and OpenAPI evidence.
+  // Preserve those exact bytes offline; pinned contract schemas and fixtures stay live.
   for (const [path, digest] of Object.entries(m.files)) {
     const evidence = path === 'packages/engine/src/runs/index.ts'
-      ? 'packages/engine-api/test/fixtures/engine-run-v1/runs-index.ts.txt' : path;
+      ? 'packages/engine-api/test/fixtures/engine-run-v1/runs-index.ts.txt'
+      : path === 'packages/engine-api/openapi/runs.yaml' ? 'packages/engine-api/test/fixtures/engine-run-v1/runs.yaml.txt' : path;
     assert.equal(hash(bytes(evidence)), digest, path);
   }
 }

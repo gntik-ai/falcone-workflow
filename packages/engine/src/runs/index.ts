@@ -11,6 +11,7 @@ import { applyTransition } from '../transitions/index.js';
 
 export interface StartRunRequest {
   idempotencyKey: string; flowRef: string; definitionVersion: string; compiledPlanHash: string;
+  startBefore?: string;
   input?: Record<string, unknown>;
   labels?: Record<string, string>;
   attributes?: Record<string, { type: 'string' | 'number' | 'boolean' | 'datetime'; value: string | number | boolean }>;
@@ -32,7 +33,7 @@ export interface RunView {
 export type StartResult = { status: 200 | 201; body: { runId: string; acceptance: 'accepted' } }
   | { status: 400; body: { reason: 'invalid_request' } }
   | { status: 409; body: { reason: 'idempotency_conflict' } }
-  | { status: 422; body: { reason: 'unknown_plan' | 'unsupported_version' | 'invalid_input'; field?: string } };
+  | { status: 422; body: { reason: 'unknown_plan' | 'unsupported_version' | 'invalid_input' | 'start_expired'; field?: string } };
 
 export async function startRun(pool: pg.Pool, scope: VerifiedScope, input: StartRunRequest): Promise<StartResult> {
   return createRun(pool, scope, input);
@@ -43,6 +44,7 @@ export async function createRun(pool: pg.Pool, scope: VerifiedScope, input: Star
   // Copy only contract fields. Scope is exclusively supplied by the authenticated facade.
   const request = JSON.stringify({ idempotencyKey: input.idempotencyKey, flowRef: input.flowRef,
     definitionVersion: input.definitionVersion, compiledPlanHash: input.compiledPlanHash,
+    ...(rerunOf || input.startBefore === undefined ? {} : { startBefore: input.startBefore }),
     ...(input.input === undefined ? {} : { input: input.input }),
     ...(input.labels === undefined ? {} : { labels: input.labels }),
     ...(input.attributes === undefined ? {} : { attributes: input.attributes }) });
@@ -60,6 +62,17 @@ export async function createRun(pool: pg.Pool, scope: VerifiedScope, input: Star
     if (existing.rows[0]) return existing.rows[0].same
       ? { status: 200, body: { runId: existing.rows[0].run_id, acceptance: 'accepted' } }
       : { status: 409, body: { reason: 'idempotency_conflict' } };
+    if (input.startBefore !== undefined) {
+      // Parse the offset separately: RFC 3339 permits offsets beyond PostgreSQL's zone limit.
+      const zone = /([+-])(\d{2}):(\d{2})$/.exec(input.startBefore);
+      const offset = zone ? (zone[1] === '-' ? -1 : 1) * (Number(zone[2]) * 60 + Number(zone[3])) : 0;
+      const civil = input.startBefore.replace(/(?:[Zz]|[+-]\d{2}:\d{2})$/, '');
+      // RFC 3339 uses astronomical year zero; PostgreSQL names it 1 BC.
+      const local = civil.startsWith('0000-') ? `0001${civil.slice(4)} BC` : civil;
+      if ((await client.query<{ expired: boolean }>(
+        "SELECT clock_timestamp() >= ($1::timestamp AT TIME ZONE 'UTC') - make_interval(mins => $2) AS expired", [local, offset])).rows[0]!.expired)
+        return { status: 422, body: { reason: 'start_expired' } };
+    }
     const resolved = await client.query<{ definition_version: string; interpreter_version: string; plan: PinnedPlan | GraphPlan; publication: Publication | null }>(
       'SELECT definition_version, interpreter_version, plan, publication FROM pinned_plans WHERE tenant_id=$1 AND workspace_id=$2 AND flow_id=$3 AND hash=$4',
       [scope.tenantId, scope.workspaceId, input.flowRef, input.compiledPlanHash]);
