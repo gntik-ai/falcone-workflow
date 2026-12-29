@@ -23,7 +23,7 @@ function box(value: unknown, seen = new WeakMap<object, unknown>()): unknown {
 }
 const scalar = (v: unknown): unknown => v instanceof Double ? v.valueOf() : v;
 class NumericVisitor extends CelVisitor {
-  constructor(context: Record<string, unknown>) { super(box(context)); }
+  constructor(context: Record<string, unknown>, cache?: WeakMap<object, unknown>) { super(box(context, cache)); }
   getIdentifier(context: unknown, identifier: string): unknown {
     if (!context || typeof context !== 'object' || !Object.hasOwn(context, identifier)) throw new Error('INVALID_EXPRESSION');
     return (context as Record<string, unknown>)[identifier];
@@ -74,10 +74,10 @@ export function parse(source: string): { isSuccess: boolean; cst?: unknown } {
   if (CELLexer.tokenize(source).errors.length) return { isSuccess: false };
   return celParse(source);
 }
-export function evaluate(source: string, context: Record<string, unknown>): unknown {
+export function evaluate(source: string, context: Record<string, unknown>, cache?: WeakMap<object, unknown>): unknown {
   const parsed = parse(source);
   if (!parsed.isSuccess) throw new Error('INVALID_EXPRESSION');
-  const value: unknown = new NumericVisitor(context).visit(parsed.cst);
+  const value: unknown = new NumericVisitor(context, cache).visit(parsed.cst);
   const unwrap = (v: unknown): unknown => v instanceof Double ? v.valueOf() : Array.isArray(v) ? v.map(unwrap) : v !== null && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unwrap(x)])) : v;
   return unwrap(value);
 }

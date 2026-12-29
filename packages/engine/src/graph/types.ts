@@ -3,6 +3,7 @@ export type TaskType = keyof typeof TASK_LEASE_MS;
 export const TASK_TYPES = Object.keys(TASK_LEASE_MS) as TaskType[];
 export type Node = { id: string; name?: string; description?: string } & (
   { type: 'task'; taskType: typeof TASK_TYPES[number]; input?: unknown; retryPolicy?: RetryPolicy; next?: string } |
+  { type: 'map'; collection: string; maxItems: number; maxConcurrency: number; failurePolicy: { mode: 'fail-fast' | 'continue' }; body: Extract<Node, {type: 'task'}>; next?: string } |
   { type: 'approval'; next?: string; timeout?: string; onTimeout?: 'fail' | 'reject' } |
   { type: 'wait'; duration: string; next?: string } |
   { type: 'sequence'; steps: string[]; next?: string } |
@@ -21,6 +22,8 @@ export interface GraphTimer { nodeId: string; operationId: string; kind: TimerKi
 export interface Activation {
   id: string; chainId: string; parent: string | null; pending: string[]; remaining: string[];
   output?: unknown; done: boolean;
+  map?: { collection: unknown[]; cursor: number; items: unknown[] };
+  mapIndex?: number;
   task?: Extract<Command, {kind: 'start_task'}>;
   attempt?: number; operationId?: string; phase?: 'approval' | 'task' | 'wait' | 'retry'; nextAt?: number;
   scheduledAt?: number; scheduleOperationId?: string; deadline?: number;
@@ -32,7 +35,7 @@ export interface GraphState {
   counts?: Record<string, number>;
   input: Record<string, unknown>; nodes: Record<string, { output: unknown }>;
   activations: Record<string, Activation>; status: 'running' | 'succeeded' | 'failed' | 'cancelled';
-  output?: unknown; error?: { code: string; nodeId: string; reason?: unknown; retryable?: boolean };
+  output?: unknown; error?: { code: string; nodeId: string; index?: number; reason?: unknown; retryable?: boolean };
 }
 export type GraphEvent = ({ kind: 'start'; input: Record<string, unknown> } |
   { kind: 'completed'; nodeId: string; output: unknown } | { kind: 'failed'; nodeId: string; error?: unknown } | { kind: 'timer'; nodeId: string; operationId: string; timerKind: TimerKind; error?: unknown }) & { now?: number };

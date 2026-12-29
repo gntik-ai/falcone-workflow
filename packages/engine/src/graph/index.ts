@@ -22,6 +22,18 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
   };
   const now = event.now ?? 0;
   const nodes = new Map(plan.graph.nodes.map(n => [n.id, n]));
+  // Item ids are stable, disjoint from all definition ids, and recoverable after restart.
+  const itemId = (id: string, index: number) => {
+    let key = JSON.stringify(['map', id, index]);
+    while (plan.graph.nodes.some(n => n.id === key)) key = JSON.stringify([key]);
+    return key;
+  };
+  for (const node of plan.graph.nodes) if (node.type === 'map') {
+    for (let index = 0; index < node.maxItems; index++) {
+      const id = itemId(node.id, index);
+      nodes.set(id, { ...node.body, id });
+    }
+  }
   // Earlier graph states had no phase; recover active task leaves using the pinned plan.
   for (const node of plan.graph.nodes) if (node.type === 'task' && Object.hasOwn(state.activations, node.id)) {
     const activation = state.activations[node.id]!;
@@ -29,6 +41,8 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
   }
   let current = event.kind === 'start' ? plan.graph.nodes[0]!.id : event.nodeId;
   const context = (bare = false) => ({ ...(bare ? state.nodes : {}), input: state.input, nodes: state.nodes });
+  const pumping = new Set<string>();
+  const pumpContexts = new Map<string, WeakMap<object, unknown>>();
   const end = (activation: Activation) => {
     activation.done = true; emit('node.ended', activation.id, { output: activation.output });
     const node = nodes.get(activation.id)!;
@@ -39,6 +53,25 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
     }
     const parent = state.activations[activation.parent]!;
     const parentNode = nodes.get(parent.id)!;
+    if (parentNode.type === 'map') {
+      const items = parent.map!.items;
+      const output = activation.output ?? null;
+      // Bound retained results before accepting another large item into durable state.
+      const candidate = items.slice();
+      candidate[activation.mapIndex!] = output;
+      if (Buffer.byteLength(JSON.stringify(candidate)) > 1024 * 1024) {
+        delete state.nodes[activation.id];
+        delete activation.output;
+        settleFailure(result, 'MAP_RESULT_TOO_LARGE', parent.id);
+        result.state.error!.index = activation.mapIndex!;
+        return;
+      }
+      items[activation.mapIndex!] = output;
+      parent.pending = parent.pending.filter(id => id !== activation.id);
+      // Finished items retain only their ordered result, not a second copy of inputs/output.
+      delete state.activations[activation.id]; delete state.nodes[activation.id];
+      pump(parent, parentNode); return;
+    }
     parent.pending = parent.pending.filter(id => id !== activation.chainId);
     if (parentNode.type === 'parallel') {
       // Chain continuations keep the branch's original key in pending, see start().
@@ -50,20 +83,34 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
       if (next) start(next, parent.id, parent.output); else end(parent);
     }
   };
-  const start = (id: string, parent: string | null, inherited?: unknown, chainId = id) => {
+  const start = (id: string, parent: string | null, inherited?: unknown, chainId = id, mapIndex?: number) => {
     current = id;
     const node = nodes.get(id)!;
     const activation: Activation = { id, chainId, parent, pending: [], remaining: [], done: false, ...(inherited === undefined ? {} : { output: inherited }) };
     Object.defineProperty(state.activations, id, { value: activation, enumerable: true, writable: true, configurable: true });
+    if (mapIndex !== undefined) activation.mapIndex = mapIndex;
     const started = emit('node.started', id);
     switch (node.type) {
       case 'task': {
         activation.attempt = 1; activation.scheduledAt = now;
         if (node.retryPolicy?.timeouts?.scheduleToClose) activation.deadline = now + duration(node.retryPolicy.timeouts.scheduleToClose);
-        dispatch(node, activation); activation.scheduleOperationId = activation.operationId!;
+        try { dispatch(node, activation); } catch (error) {
+          if (activation.mapIndex === undefined) throw error;
+          failAttempt(activation, { code: 'INVALID_EXPRESSION', retryable: false });
+          break;
+        }
+        activation.scheduleOperationId = activation.operationId!;
         if (activation.task?.input !== undefined) started.input = activation.task.input;
         if (activation.deadline !== undefined) timer(activation, 'scheduleToClose', activation.deadline);
         break;
+      }
+      case 'map': {
+        const source = node.collection;
+        const collection = evaluator.expression(source.startsWith('${') ? source.slice(2, -1) : source, context());
+        if (!Array.isArray(collection)) { settleFailure(result, 'MAP_COLLECTION_NOT_LIST', id); break; }
+        if (collection.length > node.maxItems) { settleFailure(result, 'MAP_MAX_ITEMS_EXCEEDED', id); break; }
+        activation.map = { collection, cursor: 0, items: [] };
+        pump(activation, node); break;
       }
       case 'approval': {
         activation.operationId = operation(id); activation.phase = 'approval';
@@ -88,13 +135,33 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
       }
       case 'parallel': {
         activation.pending = parallel(node); activation.output = {};
-        for (const child of [...activation.pending]) start(child, id);
+        for (const child of [...activation.pending]) { if (state.status !== 'running') break; start(child, id); }
         if (!activation.pending.length && !activation.done) end(activation);
         break;
       }
     }
   };
 
+  const pump = (activation: Activation, node: Extract<Node, {type: 'map'}>) => {
+    if (pumping.has(activation.id)) return;
+    pumping.add(activation.id);
+    // Shared input/nodes are boxed once per pump, while every item keeps its own result budget.
+    pumpContexts.set(activation.id, new WeakMap());
+    const map = activation.map!;
+    while (state.status === 'running' && activation.pending.length < node.maxConcurrency && map.cursor < map.collection.length) {
+      const index = map.cursor++;
+      const id = itemId(node.id, index);
+      activation.pending.push(id); start(id, activation.id, undefined, id, index);
+    }
+    pumping.delete(activation.id);
+    pumpContexts.delete(activation.id);
+    if (state.status === 'running' && !activation.pending.length) {
+      activation.output = { items: map.items };
+      delete activation.map;
+      Object.defineProperty(state.nodes, activation.id, {value:{output:activation.output},enumerable:true,writable:true,configurable:true});
+      end(activation);
+    }
+  };
   const operation = (id: string) => {
     state.counts ??= {};
     let count = (Object.hasOwn(state.counts, id) ? state.counts[id]! : 0) + 1;
@@ -109,8 +176,9 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
     result.commands.push({ kind: 'timer', id: JSON.stringify([payload.operationId, kind]), dueAt, payload });
   };
   const dispatch = (node: Extract<Node, {type: 'task'}>, activation: Activation) => {
-    activation.operationId = operation(node.id); activation.phase = 'task'; delete activation.nextAt;
-    const command = activation.task ?? task(node, context(), evaluator);
+    activation.operationId = operation(activation.id); activation.phase = 'task'; delete activation.nextAt;
+    // Each item owns its input budget; siblings must not exhaust it during a pump.
+    const command = activation.task ?? task(node, { ...context(), ...(activation.mapIndex === undefined ? {} : { index: activation.mapIndex, item: state.activations[activation.parent!]!.map!.collection[activation.mapIndex] }) }, activation.mapIndex === undefined ? evaluator : evaluation(pumpContexts.get(activation.parent!)));
     activation.task = command;
     result.commands.push({ ...command, ...(activation.operationId === node.id ? {} : { operationId: activation.operationId }),
       ...(node.retryPolicy ? { attempt: activation.attempt ?? 1, retryPolicy: node.retryPolicy } : {}) });
@@ -125,8 +193,18 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
       timer(activation, 'retry', nextAt);
       result.events.push({ kind: 'task.retry_scheduled', nodeId: activation.id, attempt: (activation.attempt ?? 1) + 1, nextAt });
     } else {
-      settleFailure(result, 'TASK_FAILED', activation.id);
-      if (error !== undefined) result.state.error = { ...(error && typeof error === 'object' ? error : { reason: error }), code: (error as {code?: string} | null)?.code ?? 'TASK_FAILED', nodeId: activation.id };
+      if (activation.mapIndex !== undefined) {
+        const parent = state.activations[activation.parent!]!;
+        const mapNode = nodes.get(parent.id)! as Extract<Node, {type:'map'}>;
+        if (mapNode.failurePolicy.mode === 'continue') {
+          activation.output = { error: { code: (error as {code?: string} | null)?.code ?? 'TASK_FAILED' } };
+          end(activation); return;
+        }
+      }
+      const failureNodeId = activation.mapIndex === undefined ? activation.id : activation.parent!;
+      settleFailure(result, 'TASK_FAILED', failureNodeId);
+      if (activation.mapIndex !== undefined) result.state.error!.index = activation.mapIndex!;
+      if (error !== undefined) result.state.error = { ...(error && typeof error === 'object' ? error : { reason: error }), code: (error as {code?: string} | null)?.code ?? 'TASK_FAILED', nodeId: failureNodeId, ...(activation.mapIndex === undefined ? {} : {index: activation.mapIndex}) };
     }
   };
 

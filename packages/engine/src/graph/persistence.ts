@@ -8,6 +8,11 @@ export async function saveGraph(client: pg.PoolClient, scope: VerifiedScope, run
   await client.query(`INSERT INTO node_occurrences (tenant_id,workspace_id,run_id,id,state) VALUES ($1,$2,$3,$4,$5)
     ON CONFLICT (tenant_id,workspace_id,id) DO UPDATE SET state=EXCLUDED.state`,
     [scope.tenantId, scope.workspaceId, runId, graphStateId(runId), JSON.stringify(state)]);
+  // Tell lease holders closed by fail-fast to stop, as on explicit run cancellation.
+  const abortedItems = Object.values(state.activations).filter(a => a.aborted && a.mapIndex !== undefined).map(a => a.id);
+  if (abortedItems.length) await client.query(`UPDATE node_occurrences SET state=state || '{"cancelRequested":true}'::jsonb
+    WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND state->>'graphNodeId'=ANY($4::text[]) AND state->>'status'='ready'`,
+    [scope.tenantId, scope.workspaceId, runId, abortedItems]);
   // Retire deadlines from completed nodes/attempts, keeping the all-attempt deadline.
   const live = Object.values(state.activations).filter(a => !a.done);
   await client.query(`DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND payload IS NOT NULL

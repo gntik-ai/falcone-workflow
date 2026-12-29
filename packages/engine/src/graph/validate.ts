@@ -32,6 +32,10 @@ export function validateGraph(raw: unknown): Graph {
         if (!only(node, [...shared, 'taskType', 'input', 'retryPolicy', 'next']) || !TASK_TYPES.includes(node.taskType) || !chain(node)) fail(node.id);
         if (node.taskType !== 'functions.invoke' && node.input !== undefined && (!object(node.input) || Buffer.byteLength(JSON.stringify(node.input)) > 1024 * 1024)) fail(node.id);
         try { if (node.retryPolicy !== undefined) validateRetryPolicy(node.retryPolicy); checkTemplates(node.input); } catch { fail(node.id); } break;
+      case 'map':
+        if (!only(node, [...shared, 'collection', 'maxItems', 'maxConcurrency', 'failurePolicy', 'body', 'next']) || !chain(node) || !text(node.collection) || !Number.isInteger(node.maxItems) || node.maxItems < 1 || node.maxItems > 200 || !Number.isInteger(node.maxConcurrency) || node.maxConcurrency < 1 || node.maxConcurrency > 10 || !object(node.failurePolicy) || !only(node.failurePolicy, ['mode']) || !['fail-fast', 'continue'].includes(node.failurePolicy.mode) || !object(node.body) || node.body.type !== 'task' || node.body.next !== undefined) fail(node.id);
+        try { checkExpression(node.collection.startsWith('${') ? node.collection.slice(2, -1) : node.collection); validateGraph({ nodes: [node.body] }); } catch { fail(node.id); }
+        break;
       case 'approval':
         if (!only(node, [...shared, 'next', 'timeout', 'onTimeout']) || !chain(node) || (node.onTimeout !== undefined && !['fail','reject'].includes(node.onTimeout))) fail(node.id);
         try { if (node.timeout !== undefined) duration(node.timeout); } catch { fail(node.id); }
