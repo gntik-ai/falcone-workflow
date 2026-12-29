@@ -10,7 +10,7 @@ import { runtimePool } from '../persistence/index.js';
 import { startRuntime } from '../main.js';
 import { loadContractValidator } from './validator.js';
 
-/** Tables the runtime role must be able to read once migrations 001-009 are applied. */
+/** Tables the runtime role must be able to read once migrations 001-010 are applied. */
 export const REQUIRED_RUNTIME_TABLES = ['runs', 'node_occurrences', 'tasks', 'attempts', 'run_events', 'start_idempotency', 'audit_records', 'timers', 'pinned_plans', 'execution_authorities', 'run_control_idempotency'] as const;
 
 /** Ready only after a real round trip to PostgreSQL as the unprivileged runtime role on a migrated schema. */
@@ -23,7 +23,7 @@ export function postgresDatabaseCheck(pool: Pick<pg.Pool, 'query'>): DatabaseChe
              OR has_schema_privilege(current_user, 'public', 'CREATE')
              OR has_database_privilege(current_user, current_database(), 'CREATE')) AS role_ok,
         (SELECT bool_and(to_regclass('public.' || t) IS NOT NULL AND has_table_privilege(current_user, 'public.' || t, 'SELECT'))
-           FROM unnest($1::text[]) AS t) AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.timers') AND attname='payload' AND NOT attisdropped) AND has_function_privilege(current_user, to_regprocedure('public.due_graph_timer_scopes()'), 'EXECUTE') AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.timers') AND attname='failure_count' AND NOT attisdropped) AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.runs') AND attname='parent_operation_id' AND NOT attisdropped) AS schema_ok
+           FROM unnest($1::text[]) AS t) AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.timers') AND attname='payload' AND NOT attisdropped) AND has_function_privilege(current_user, to_regprocedure('public.due_graph_timer_scopes()'), 'EXECUTE') AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.timers') AND attname='failure_count' AND NOT attisdropped) AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.runs') AND attname='parent_operation_id' AND NOT attisdropped) AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.runs') AND attname='list_state' AND NOT attisdropped) AS schema_ok
         FROM pg_roles r WHERE r.rolname = current_user`, [REQUIRED_RUNTIME_TABLES]);
       row = result.rows[0];
     } catch { return { reachable: false, runtimeRole: false, schemaCompatible: false }; }

@@ -51,7 +51,7 @@ export function createEngineApi<Context>(pool: pg.Pool, options: {
     let query: Record<string, string> | undefined = {};
     if (mark >= 0) {
       if (!readsWithQuery) return { status: 400, body: { reason: 'invalid_request' } };
-      query = parseQuery(request.path.slice(mark + 1), segments[3] === 'events' ? ['after', 'limit', 'wait', 'include'] : segments[3] === 'nodes' ? ['include'] : ['flowRef', 'status', 'limit', 'cursor']);
+      query = parseQuery(request.path.slice(mark + 1), segments[3] === 'events' ? ['after', 'limit', 'wait', 'include'] : segments[3] === 'nodes' ? ['include'] : ['flowRef', 'status', 'limit', 'cursor', 'startedAfter', 'startedBefore']);
       if (!query) return { status: 400, body: { reason: 'invalid_request' } };
     }
     const runRoute = segments.length === 4 && segments[1] === 'runs' && !!segments[2] ? segments[3] : undefined;
@@ -79,7 +79,7 @@ export function createEngineApi<Context>(pool: pg.Pool, options: {
       result = await getRun(pool, scope, segments[2]);
       contract = 'run'; schema = result.status === 200 ? 'RunView' : 'RunNotFound';
     } else if (request.method === 'GET' && segments.length === 2 && segments[1] === 'runs') {
-      result = await listRuns(pool, scope, query);
+      result = await listRuns(pool, scope, { ...query, ...(query.status === undefined ? {} : { status: new URLSearchParams(request.path.slice(mark + 1)).getAll('status') }) });
       if (result.status === 400) return result;
       contract = 'run'; schema = 'RunList';
     } else if (request.method === 'GET' && runRoute === 'events') {
@@ -171,7 +171,7 @@ export function parseJson(source: string): unknown {
   return result;
 }
 
-/** Strict query parsing: only listed names, each at most once. */
+/** Strict query parsing: only listed names; only the run-list status may repeat. */
 function parseQuery(source: string, allowed: string[]): Record<string, string> | undefined {
   const result: Record<string, string> = {};
   if (source === '') return result;
@@ -180,7 +180,7 @@ function parseQuery(source: string, allowed: string[]): Record<string, string> |
     let name: string; let value: string;
     try { name = decodeURIComponent((eq < 0 ? part : part.slice(0, eq)).replaceAll('+', ' ')); value = eq < 0 ? '' : decodeURIComponent(part.slice(eq + 1).replaceAll('+', ' ')); }
     catch { return undefined; }
-    if (!allowed.includes(name) || Object.hasOwn(result, name)) return undefined;
+    if (!allowed.includes(name) || (Object.hasOwn(result, name) && name !== 'status')) return undefined;
     result[name] = value;
   }
   return result;

@@ -93,40 +93,97 @@ function shape(row: { sequence: string; at: Date | null; payload: Record<string,
 
 export interface RunSummary { runId: string; flowRef?: string; definitionVersion?: string; status: RunView['executionStatus']; outcome: RunView['terminalOutcome']; startedAt?: string; finishedAt?: string; rerunOf?: string }
 const STATUS_FILTERS = ['pending', 'running', 'waiting', 'terminal', 'succeeded', 'failed', 'cancelled', 'terminated'];
-const encodeCursor = (value: [string | null, string]) => Buffer.from(JSON.stringify(value)).toString('base64url');
-function decodeCursor(raw: string): [string | null, string] | undefined {
+type Cursor = [string | null, string, string];
+const encodeCursor = (value: Cursor) => Buffer.from(JSON.stringify(value)).toString('base64url');
+function decodeCursor(raw: string): Cursor | undefined {
   try {
     const value: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
-    if (Array.isArray(value) && value.length === 2 && (value[0] === null || (typeof value[0] === 'string' && !Number.isNaN(Date.parse(value[0])))) && typeof value[1] === 'string') return value as [string | null, string];
+    if (Array.isArray(value) && value.length === 3 && (value[0] === null || (typeof value[0] === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(value[0]) && runListTime(value[0]) !== undefined)) && typeof value[1] === 'string' && value[1].length > 0 && typeof value[2] === 'string') return value as Cursor;
   } catch { /* invalid */ }
   return undefined;
 }
+
+/** Validate calendar and zone, then round the bound UP to PostgreSQL's microsecond grid.
+ * Both >= after and < before require the ceiling, including sub-microsecond bounds. */
+function runListTime(raw: string, ceiling = true): string | undefined {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?([Zz]|[+-]\d{2}:\d{2})$/.exec(raw);
+  if (!m || m[0] !== raw) return undefined;
+  const [, year, month, day, hour, minute, second, fraction = '', zone] = m;
+  const y = Number(year), mo = Number(month), d = Number(day);
+  const days = [31, y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (mo < 1 || mo > 12 || d < 1 || d > days[mo - 1]! || Number(hour) > 23 || Number(minute) > 59 || Number(second) > 60) return undefined;
+  const offset = zone!.toUpperCase() === 'Z' ? 0 : (zone![0] === '-' ? -1 : 1) * (Number(zone!.slice(1, 3)) * 60 + Number(zone!.slice(4)));
+  if (zone!.length > 1 && (Number(zone!.slice(1, 3)) > 23 || Number(zone!.slice(4)) > 59)) return undefined;
+  const base = Date.parse(`${year}-${month}-${day}T${hour}:${minute}:${second === '60' ? '59' : second}Z`) - offset * 60000 + (second === '60' ? 1000 : 0);
+  if (!ceiling) return new Date(base).toISOString().replace(/\.000Z$/, `.${fraction.replace(/0+$/, '').padEnd(6, '0')}Z`);
+  const micros = Number(fraction.slice(0, 6).padEnd(6, '0')) + (/[1-9]/.test(fraction.slice(6)) ? 1 : 0);
+  return new Date(base + Math.floor(micros / 1000000) * 1000).toISOString().replace(/\.000Z$/, `.${String(micros % 1000000).padStart(6, '0')}Z`);
+}
+function compareTimes(a: string, b: string): number {
+  const seconds = (value: string) => Date.parse(value.replace(/\.\d+Z$/, 'Z'));
+  const delta = seconds(a) - seconds(b);
+  if (delta) return delta;
+  const af = a.split('.')[1]!.slice(0, -1), bf = b.split('.')[1]!.slice(0, -1);
+  const width = Math.max(af.length, bf.length);
+  return af.padEnd(width, '0').localeCompare(bf.padEnd(width, '0'));
+}
+function postgresTime(value: string): string {
+  const m = /^([+-]?\d+)-(.*)$/.exec(value)!;
+  const year = Number(m[1]);
+  return year <= 0 ? `${String(1 - year).padStart(4, '0')}-${m[2]} BC` : `${String(year).padStart(4, '0')}-${m[2]}`;
+}
 /** Newest first by database creation time, then run id. The cursor is a keyset, so it is stable while runs are added. */
-export async function listRuns(pool: pg.Pool, scope: VerifiedScope, query: Record<string, string>): Promise<
+export async function listRuns(pool: pg.Pool, scope: VerifiedScope, query: { status?: string | string[]; flowRef?: string; limit?: string; cursor?: string; startedAfter?: string; startedBefore?: string }): Promise<
   { status: 200; body: { runs: RunSummary[]; nextCursor?: string } } | BadRequest> {
   const limit = integer(query.limit, 1, MAX_LIST_LIMIT, 50);
   const cursor = query.cursor === undefined ? undefined : decodeCursor(query.cursor);
-  if (limit === undefined || (query.cursor !== undefined && !cursor) || (query.status !== undefined && !STATUS_FILTERS.includes(query.status)) || (query.flowRef !== undefined && !query.flowRef)) return badRequest;
-  const outcome = query.status && !['pending', 'running', 'waiting', 'terminal'].includes(query.status);
+  const statuses = query.status === undefined ? [] : Array.isArray(query.status) ? query.status : [query.status];
+  const after = query.startedAfter === undefined ? undefined : runListTime(query.startedAfter, false);
+  const before = query.startedBefore === undefined ? undefined : runListTime(query.startedBefore, false);
+  if (limit === undefined || (query.cursor !== undefined && !cursor) || statuses.length > 7 || statuses.some(s => !STATUS_FILTERS.includes(s)) ||
+    (query.flowRef !== undefined && !query.flowRef) || (query.startedAfter !== undefined && !after) || (query.startedBefore !== undefined && !before) ||
+    (after !== undefined && before !== undefined && compareTimes(after, before) >= 0)) return badRequest;
+  const filters = JSON.stringify([scope.tenantId, scope.workspaceId, query.flowRef ?? null, [...new Set(statuses)].sort(), after ?? null, before ?? null]);
+  if (cursor && cursor[2] !== filters) return badRequest;
   const params: unknown[] = [scope.tenantId, scope.workspaceId];
   const where: string[] = [];
   const add = (value: unknown) => `$${params.push(value)}`;
-  if (query.flowRef !== undefined) where.push(`COALESCE(r.flow_ref,p.flow_id)=${add(query.flowRef)}`);
-  if (query.status) where.push(outcome ? `r.state->>'terminalOutcome'=${add(query.status)}` : `r.state->>'executionStatus'=${add(query.status)}`);
-  if (cursor) where.push(`(COALESCE(r.created_at,'-infinity'::timestamptz), r.id) < (COALESCE(${add(cursor[0])}::timestamptz,'-infinity'::timestamptz), ${add(cursor[1])}::text)`);
-  const rows = await transaction(pool, scope, async client => (await client.query<{ id: string; state: RunView; flow: string | null; version: string | null; created: string | null; created_at: Date | null; finished_at: Date | null; rerun_of: string | null }>(
-    `SELECT r.id, r.state, COALESCE(r.flow_ref,p.flow_id) AS flow, COALESCE(r.definition_version,p.definition_version) AS version,
+  const flow = query.flowRef === undefined ? undefined : add(query.flowRef);
+  // Expand terminal before branching: each run has exactly one elementary state.
+  const states = [...new Set(statuses.flatMap(status => status === 'terminal'
+    ? ['succeeded', 'failed', 'cancelled', 'terminated'] : [status]))];
+  const stateBranches = states.length ? states.map(state => [`r.list_state=${add(state)}`]) : [[]];
+  if (after) where.push(`r.created_at>=${add(postgresTime(runListTime(query.startedAfter!)!))}::timestamptz`);
+  if (before) where.push(`r.created_at<${add(postgresTime(runListTime(query.startedBefore!)!))}::timestamptz`);
+  // Disjoint branches keep flow equality and deep keysets in index conditions.
+  // Legacy runs still resolve their flow from the first pinned plan, as before.
+  const timeBranches: string[][] = [[]];
+  if (cursor) {
+    const id = add(cursor[1]);
+    if (cursor[0] === null) timeBranches[0] = ['r.created_at IS NULL', `r.id < ${id}::text`];
+    else {
+      timeBranches[0] = [`(r.created_at, r.id) < (${add(cursor[0])}::timestamptz, ${id}::text)`];
+      if (!after && !before) timeBranches.push(['r.created_at IS NULL']);
+    }
+  }
+  const flowBranches = flow === undefined ? [[]] : [[`r.flow_ref=${flow}`], ['r.flow_ref IS NULL', `p.flow_id=${flow}`]];
+  const pageLimit = add(limit + 1);
+  const branches = stateBranches.flatMap(stateWhere => flowBranches.flatMap(flowWhere => timeBranches.map(timeWhere =>
+    `(SELECT r.id, r.state, COALESCE(r.flow_ref,p.flow_id) AS flow, COALESCE(r.definition_version,p.definition_version) AS version,
        to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created, r.created_at, r.finished_at, r.rerun_of
      FROM runs r LEFT JOIN LATERAL (SELECT flow_id,definition_version FROM pinned_plans p WHERE (p.tenant_id,p.workspace_id,p.hash)=(r.tenant_id,r.workspace_id,r.plan_hash) ORDER BY flow_id LIMIT 1) p ON true
-     WHERE r.tenant_id=$1 AND r.workspace_id=$2 ${where.map(w => 'AND ' + w).join(' ')}
-     ORDER BY COALESCE(r.created_at,'-infinity'::timestamptz) DESC, r.id DESC LIMIT ${add(limit + 1)}`, params)).rows);
+     WHERE r.tenant_id=$1 AND r.workspace_id=$2 ${[...where, ...stateWhere, ...flowWhere, ...timeWhere].map(w => 'AND ' + w).join(' ')}
+     ORDER BY r.created_at DESC NULLS LAST, r.id DESC LIMIT ${pageLimit})`)));
+  const rows = await transaction(pool, scope, async client => (await client.query<{ id: string; state: RunView; flow: string | null; version: string | null; created: string | null; created_at: Date | null; finished_at: Date | null; rerun_of: string | null }>(
+    `SELECT * FROM (${branches.join(' UNION ALL ')}) listed
+     ORDER BY created_at DESC NULLS LAST, id DESC LIMIT ${pageLimit}`, params)).rows);
   const page = rows.slice(0, limit);
   const last = page.at(-1);
   return { status: 200, body: {
     runs: page.map(r => ({ runId: r.id, ...(r.flow ? { flowRef: r.flow } : {}), ...(r.version ? { definitionVersion: r.version } : {}),
       status: r.state.executionStatus, outcome: r.state.terminalOutcome, ...(r.created_at ? { startedAt: iso(r.created_at)! } : {}),
       ...(r.finished_at ? { finishedAt: iso(r.finished_at)! } : {}), ...(r.rerun_of ? { rerunOf: r.rerun_of } : {}) })),
-    ...(rows.length > limit && last ? { nextCursor: encodeCursor([last.created, last.id]) } : {}) } };
+    ...(rows.length > limit && last ? { nextCursor: encodeCursor([last.created, last.id, filters]) } : {}) } };
 }
 
 export interface ChildLink { runId: string; index?: number }

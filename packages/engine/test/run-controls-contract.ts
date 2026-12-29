@@ -7,14 +7,14 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import { createAlphaEngineBootstrap } from '../src/bootstrap.js';
 import { createEngineHttpHandler } from '../src/api/index.js';
 import { loadContractValidator } from '../src/alpha/validator.js';
-import { EVENT_KINDS, getRunEvents, getRunNodes, NODE_STATUSES } from '../src/runs/index.js';
+import { EVENT_KINDS, getRunEvents, getRunNodes, listRuns, NODE_STATUSES } from '../src/runs/index.js';
 import { fireDueTimer } from '../src/graph/timers.js';
 import { prepareGraphWorker } from '../src/graph/host.js';
 import { transaction, type ConnectionSettings } from '../src/persistence/index.js';
 import type { ClaimedTask } from '../src/tasks/index.js';
 
 /** Real HTTP and PostgreSQL: run history, list, nodes, cancel and rerun. No skips. */
-export async function runControlsContract(settings: ConnectionSettings): Promise<void> {
+export async function runControlsContract(settings: ConnectionSettings, ownerSettings: ConnectionSettings): Promise<void> {
   const scope = { tenantId: 'controls', workspaceId: 'w', actorSubject: 'test' };
   const valid = await loadContractValidator(resolve('../engine-api/contracts'));
   let database!: pg.Pool; let server!: Server; let origin!: string; let stopping!: AbortController;
@@ -340,6 +340,8 @@ export async function runControlsContract(settings: ConnectionSettings): Promise
     const listFlow = await publish([task('a')]);
     const created: string[] = [];
     for (let i = 0; i < 5; i++) created.unshift(await start(listFlow, { labels: { i: String(i) } }));
+    // Older runs have no stored flow reference; the pinned plan still supplies it.
+    await transaction(database, scope, c => c.query('UPDATE runs SET flow_ref=NULL WHERE id=$1', [created[2]]));
     const everything: string[] = []; let cursor: string | undefined; const pages: number[] = [];
     for (let guard = 0; guard < 100; guard++) {
       const page = await get(`/runs?flowRef=${listFlow.flowRef}&limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
@@ -420,6 +422,143 @@ export async function runControlsContract(settings: ConnectionSettings): Promise
       assert(read.fired);
       assert((await get(`/runs/${runId}/events?limit=500`)).body.events.length > before.events.length, 'the change did commit');
       await cancel(runId, 'cleanup');
+    }
+    // RC1: exact time borders, ORed states, tied microseconds and bound cursors over HTTP.
+    const range = 'flowRef=range&startedAfter=2026-01-01T00:00:00Z&startedBefore=2026-01-02T00:00:00Z&status=running&status=failed';
+    const seed = async (tenantId: string, workspaceId: string, id: string, at: string | null, status = 'running', outcome = 'none') => transaction(database, { tenantId, workspaceId }, c => c.query(
+      `INSERT INTO runs (tenant_id,workspace_id,id,state,plan_hash,interpreter_version,flow_ref,created_at)
+       VALUES ($1,$2,$3,$4,'range-plan','v1','range',$5)`, [tenantId, workspaceId, id, JSON.stringify({ executionStatus: status, terminalOutcome: outcome }), at]));
+    await seed('controls', 'w', 'range-low', '2026-01-01T00:00:00Z');
+    await seed('controls', 'w', 'range-a', '2026-01-01T12:00:00.123456Z', 'terminal', 'failed');
+    await seed('controls', 'w', 'range-b', '2026-01-01T12:00:00.123456Z');
+    await seed('controls', 'w', 'range-wait', '2026-01-01T13:00:00Z', 'waiting');
+    await seed('controls', 'w', 'range-high', '2026-01-02T00:00:00Z');
+    await seed('controls', 'w', 'range-null', null);
+    await seed('controls', 'w', 'range-null-a', null);
+    await seed('controls-other', 'w', 'range-foreign', '2026-01-01T12:00:00Z');
+    await seed('controls', 'sibling', 'range-sibling', '2026-01-01T12:00:00Z');
+    const ids = (reply: Reply) => { assert.equal(reply.status, 200); return reply.body.runs.map((r: any) => r.runId); };
+    assert.deepEqual(ids(await get(`/runs?${range}`)), ['range-b', 'range-a', 'range-low']);
+    assert(ids(await get('/runs?flowRef=range')).includes('range-null'), 'unbounded legacy rows still sort last');
+    const unbounded: string[] = [];
+    let legacyCursor: string | undefined;
+    do {
+      const page = await get(`/runs?flowRef=range&limit=1${legacyCursor ? `&cursor=${legacyCursor}` : ''}`);
+      assert.equal(page.status, 200);
+      unbounded.push(...ids(page));
+      legacyCursor = page.body.nextCursor;
+    } while (legacyCursor);
+    assert.deepEqual(unbounded.slice(-2), ['range-null-a', 'range-null']);
+    assert.equal(new Set(unbounded).size, unbounded.length);
+    assert.equal((await get(`/runs?cursor=${Buffer.from(JSON.stringify([null, 'old-id'])).toString('base64url')}`)).status, 400);
+    assert(!ids(await get('/runs?flowRef=range&startedBefore=2026-01-02T00:00:00Z')).includes('range-null'));
+    assert.deepEqual(ids(await get('/runs?flowRef=range&startedAfter=2026-01-02T00:00:00Z')), ['range-high']);
+    for (const bound of ['0000-01-01T00:00:00Z', '2025-12-31T23:59:60Z', '2026-01-01T00:00:00%2B23:59'])
+      assert.equal((await get(`/runs?flowRef=range&startedAfter=${bound}`)).status, 200, bound);
+    const firstRange = await get(`/runs?${range}&limit=1`);
+    assert.deepEqual(ids(firstRange), ['range-b']);
+    const rangeCursor = firstRange.body.nextCursor; assert(rangeCursor);
+    await seed('controls', 'w', 'range-new', '2026-01-01T23:00:00Z');
+    assert.deepEqual(ids(await get(`/runs?${range}&limit=2&cursor=${rangeCursor}`)), ['range-a', 'range-low']);
+    const equivalent = range.replace('status=running&status=failed', 'status=failed&status=running').replace('2026-01-01T00:00:00Z', '2026-01-01T01:00:00%2B01:00');
+    assert.deepEqual(ids(await get(`/runs?${equivalent}&cursor=${rangeCursor}`)), ['range-a', 'range-low']);
+    for (const changed of [range.replace('flowRef=range', 'flowRef=other'), range.replace('&status=failed', ''), range.replace('2026-01-02', '2026-01-03'), range.replace('2026-01-01T00', '2025-01-01T00'), ''])
+      assert.equal((await get(`/runs?${changed}${changed ? '&' : ''}cursor=${rangeCursor}`)).status, 400);
+    for (const headers of Object.values(other)) {
+      assert.equal((await get(`/runs?${range}&cursor=${rangeCursor}`, headers)).status, 400);
+      assert(ids(await get(`/runs?${range}`, headers)).every((id: string) => ['range-foreign', 'range-sibling'].includes(id)));
+    }
+    assert.deepEqual(ids(await get('/runs?flowRef=range&startedAfter=2026-01-01T12:00:00.1234561Z&startedBefore=2026-01-01T12:00:00.1234562Z')), []);
+    assert.deepEqual(ids(await get('/runs?flowRef=range&startedAfter=2026-01-01T12:00:00.123456Z&startedBefore=2026-01-01T12:00:00.1234561Z')), ['range-b', 'range-a']);
+    for (const bad of ['startedAfter=', 'startedAfter=2026-01-01T00:00:00Z%0A', 'startedBefore=2026-01-01', 'startedAfter=2026-01-01T00:00:00', 'startedAfter=2026-02-30T00:00:00Z', 'startedAfter=2026-01-01T24:00:00Z', 'startedBefore=2026-01-01T00:00:00%2B24:00', 'startedAfter=2026-01-02T00:00:00Z&startedBefore=2026-01-01T00:00:00Z', 'startedAfter=2026-01-01T00:00:00Z&startedBefore=2026-01-01T01:00:00%2B01:00', 'startedAfter=x&startedAfter=y', 'status=', 'status=running&status=bogus', Array(8).fill('status=running').join('&')])
+      assert.equal((await get(`/runs?${bad}`)).status, 400, bad);
+    assert.equal((await get(`/runs?${Array(7).fill('status=running').join('&')}`)).status, 200);
+
+    // Run the real list query, including RLS and the lateral plan lookup, over 50,000 rows.
+    for (const workspaceId of ['w', 'sibling']) await transaction(database, { tenantId: 'list-plan', workspaceId }, c => c.query(
+      `INSERT INTO runs (tenant_id,workspace_id,id,state,plan_hash,interpreter_version,flow_ref,created_at)
+       SELECT 'list-plan',$1,'bulk-' || i, jsonb_build_object('executionStatus', CASE WHEN i%4000=0 THEN 'terminal' WHEN i%2=0 THEN 'running' ELSE 'terminal' END, 'terminalOutcome', CASE WHEN i%4000=0 THEN 'cancelled' WHEN i%2=0 THEN 'none' ELSE 'failed' END),
+         'bulk-plan','v1',CASE WHEN i<=20 THEN 'rare' ELSE 'flow-' || (i%5) END, '2026-01-01'::timestamptz + i * interval '1 second'
+       FROM generate_series(1, CASE WHEN $1='w' THEN 40000 ELSE 10000 END) i`, [workspaceId]));
+    const owner = new pg.Client(ownerSettings);
+    await owner.connect();
+    try { await owner.query('VACUUM ANALYZE runs'); } finally { await owner.end(); }
+    let plans: any[] = [];
+    const explained = { async connect() {
+      const client = await database.connect();
+      return { release: () => client.release(), async query(sql: string, values?: unknown[]) {
+        if (sql.startsWith('SELECT * FROM (')) plans = (await client.query('EXPLAIN (ANALYZE, FORMAT JSON) ' + sql, values)).rows[0]['QUERY PLAN'];
+        return client.query(sql, values);
+      } };
+    } } as unknown as pg.Pool;
+    const planScope = { tenantId: 'list-plan', workspaceId: 'w' };
+    const filters = { flowRef: 'rare', status: ['running', 'failed'], startedAfter: '2026-01-01T00:00:00Z', startedBefore: '2026-01-01T06:00:00Z' };
+    const assertBounds = () => {
+      const conditions: string[] = [];
+      const visit = (node: any): void => {
+        if (node['Index Cond'] && (node['Relation Name'] === 'runs' || node['Index Name']?.startsWith('runs_'))) conditions.push(node['Index Cond']);
+        for (const child of node.Plans ?? []) visit(child);
+      };
+      visit(plans[0].Plan);
+      assert(conditions.some(c => /created_at >=/.test(c) && /created_at </.test(c)), JSON.stringify(plans));
+    };
+    const narrow = await listRuns(explained, planScope, { startedAfter: '2026-01-01T01:00:00Z', startedBefore: '2026-01-01T01:01:00Z' });
+    assert.equal(narrow.status, 200);
+    assertBounds();
+    const narrowPlan = plans;
+    const checkPlan = (node: any): void => {
+      if (node['Relation Name'] === 'runs') assert.notEqual(node['Node Type'], 'Seq Scan', JSON.stringify(plans));
+      for (const child of node.Plans ?? []) checkPlan(child);
+    };
+    checkPlan(narrowPlan[0].Plan);
+    const planNodes = (node: any): any[] => [node, ...(node.Plans ?? []).flatMap(planNodes)];
+    for (const query of [{ flowRef: 'rare' }, filters, { flowRef: 'missing' }]) {
+      const planned = await listRuns(explained, planScope, query);
+      assert.equal(planned.status, 200);
+      checkPlan(plans[0].Plan);
+      assert(planNodes(plans[0].Plan).some(n => n['Index Name'] === 'runs_list_flow_time' && /flow_ref =/.test(n['Index Cond'] ?? '')), JSON.stringify(plans));
+      if ('startedAfter' in query) assertBounds();
+      if (planned.status === 200) assert.equal(planned.body.runs.length, query.flowRef === 'missing' ? 0 : 20);
+    }
+    // Rare and absent states must seek within the scoped state index, without flowRef.
+    for (const workspaceId of ['w', 'sibling']) {
+      for (const status of [['cancelled'], ['waiting'], ['waiting', 'cancelled'], ['terminal', 'failed']]) {
+        for (const ranged of [false, true]) {
+          const bounds = ranged ? { startedAfter: '2026-01-01T01:00:00Z', startedBefore: '2026-01-01T11:00:00Z' } : {};
+          const scope = { tenantId: 'list-plan', workspaceId };
+          const planned = await listRuns(explained, scope, { status, ...bounds });
+          assert.equal(planned.status, 200);
+          checkPlan(plans[0].Plan);
+          const scans = planNodes(plans[0].Plan).filter(n => n['Relation Name'] === 'runs');
+          const read = scans.reduce((total, n) => total + ((n['Actual Rows'] ?? 0) + (n['Rows Removed by Filter'] ?? 0)) * n['Actual Loops'], 0);
+          assert(read <= 4 * 51, JSON.stringify(plans));
+          const reference = await transaction(database, scope, c => c.query<{ id: string }>(
+            `SELECT id FROM runs WHERE tenant_id=$1 AND workspace_id=$2
+             AND (state->>'executionStatus'=ANY($3::text[]) OR state->>'terminalOutcome'=ANY($3::text[]))
+             ${ranged ? 'AND created_at >= $4::timestamptz AND created_at < $5::timestamptz' : ''}
+             ORDER BY created_at DESC NULLS LAST, id DESC LIMIT 50`,
+            ranged ? [scope.tenantId, workspaceId, status, bounds.startedAfter, bounds.startedBefore] : [scope.tenantId, workspaceId, status]));
+          if (planned.status === 200) {
+            const ids = planned.body.runs.map(r => r.runId);
+            assert.deepEqual(ids, reference.rows.map(r => r.id));
+            assert.equal(new Set(ids).size, ids.length);
+          }
+        }
+      }
+    }
+    // A deep page seeks directly to the key, rather than filtering 30,000 newer runs.
+    const firstPage = await listRuns(database, planScope, {});
+    assert.equal(firstPage.status, 200);
+    if (firstPage.status === 200) {
+      const decoded = JSON.parse(Buffer.from(firstPage.body.nextCursor!, 'base64url').toString());
+      decoded[0] = '2026-01-01T02:46:41.000000Z';
+      decoded[1] = 'bulk-10001';
+      const deep = await listRuns(explained, planScope, { cursor: Buffer.from(JSON.stringify(decoded)).toString('base64url') });
+      assert.equal(deep.status, 200);
+      checkPlan(plans[0].Plan);
+      const scans = planNodes(plans[0].Plan).filter(n => n['Relation Name'] === 'runs');
+      assert(scans.some(n => /ROW\(created_at, id\) </.test(n['Index Cond'] ?? '')), JSON.stringify(plans));
+      assert(scans.every(n => (n['Rows Removed by Filter'] ?? 0) < 100), JSON.stringify(plans));
     }
   } finally { await stop(); }
 }
