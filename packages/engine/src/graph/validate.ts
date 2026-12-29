@@ -38,8 +38,12 @@ export function validateGraph(raw: unknown): Graph {
         if (!only(node, [...shared, 'taskType', 'input', 'retryPolicy', 'next']) || !TASK_TYPES.includes(node.taskType) || !chain(node)) fail(node.id);
         if (node.taskType !== 'functions.invoke' && node.input !== undefined && (!object(node.input) || Buffer.byteLength(JSON.stringify(node.input)) > 1024 * 1024)) fail(node.id);
         try { if (node.retryPolicy !== undefined) validateRetryPolicy(node.retryPolicy); checkTemplates(node.input); } catch { fail(node.id); } break;
+      case 'sub-flow':
+        if (!only(node as unknown as Record<string, unknown>, [...shared, 'flowRef', 'definitionVersion', 'compiledPlanHash', 'input', 'next']) || !chain(node) || !text(node.flowRef) || !text(node.definitionVersion) || !text(node.compiledPlanHash) || !/^sha256:[a-f0-9]{64}$/.test(node.compiledPlanHash) || (node.input !== undefined && (!object(node.input) || Buffer.byteLength(JSON.stringify(node.input)) > 256 * 1024))) fail(node.id);
+        try { checkTemplates(node.input); } catch { fail(node.id); }
+        break;
       case 'map':
-        if (!only(node, [...shared, 'collection', 'maxItems', 'maxConcurrency', 'failurePolicy', 'body', 'next']) || !chain(node) || !text(node.collection) || !Number.isInteger(node.maxItems) || node.maxItems < 1 || node.maxItems > 200 || !Number.isInteger(node.maxConcurrency) || node.maxConcurrency < 1 || node.maxConcurrency > 10 || !object(node.failurePolicy) || !only(node.failurePolicy, ['mode']) || !['fail-fast', 'continue'].includes(node.failurePolicy.mode) || !object(node.body) || node.body.type !== 'task' || node.body.next !== undefined) fail(node.id);
+        if (!only(node, [...shared, 'collection', 'maxItems', 'maxConcurrency', 'failurePolicy', 'body', 'next']) || !chain(node) || !text(node.collection) || !Number.isInteger(node.maxItems) || node.maxItems < 1 || node.maxItems > 200 || !Number.isInteger(node.maxConcurrency) || node.maxConcurrency < 1 || node.maxConcurrency > 10 || !object(node.failurePolicy) || !only(node.failurePolicy, ['mode']) || !['fail-fast', 'continue'].includes(node.failurePolicy.mode) || !object(node.body) || !['task', 'sub-flow'].includes(node.body.type) || node.body.next !== undefined) fail(node.id);
         try { checkExpression(node.collection.startsWith('${') ? node.collection.slice(2, -1) : node.collection); validateGraph({ nodes: [node.body] }); } catch { fail(node.id); }
         break;
       case 'approval':

@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { observeChild } from '../runs/children.js';
 import { transaction, type VerifiedScope } from '../persistence/index.js';
 import { applyTransition } from '../transitions/index.js';
 import type { Occurrence } from '../runs/completion.js';
@@ -34,13 +35,44 @@ export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope, onError:
       await client.query('SAVEPOINT timer_transition');
       let acquiringWorker = false;
       try {
-        await client.query('DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, row.id]);
+        const drop = () => client.query('DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, row.id]);
+        // A child wait survives its own firing until the step has a result, so no wake-up is lost.
+        const childWait = row.payload.kind === 'child';
+        if (!childWait) await drop();
         const prior = (await client.query<{state: GraphState}>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, graphStateId(run.id)])).rows[0]?.state;
         const timer = row.payload;
         const activation = prior?.activations[timer.nodeId];
         const global = timer.kind === 'runTimeout' || timer.kind === 'failureTimeout';
         if (global && (!prior || prior.status !== 'running' || (timer.kind === 'runTimeout' ? prior.failureStarted : !prior.failureStarted))) return true;
-        if (!global && (!prior || prior.status !== 'running' || !activation || activation.done || timer.operationId !== (timer.kind === 'scheduleToClose' ? activation.scheduleOperationId : activation.operationId))) return true;
+        if (!global && (!prior || prior.status !== 'running' || !activation || activation.done || timer.operationId !== (timer.kind === 'scheduleToClose' ? activation.scheduleOperationId : activation.operationId))) {
+          if (childWait) await drop();
+          return true;
+        }
+        const acquire = async () => {
+          if (!worker) { acquiringWorker = true; worker = await prepare(); acquiringWorker = false; }
+          return worker;
+        };
+        const commit = async (result: GraphResult) => {
+          await worker?.close(); // Never hold a worker while waiting for child run locks.
+          await applyTransition(client, scope, {runId: run.id, expectedRevision: BigInt(run.revision), state: graphView(run.id,result), events: result.events, tasks: graphTasks(result), timers: graphTimers(result), outbox: [], audit: []}, {async append() {}});
+          await saveGraph(client,scope,run.id,result.state);
+        };
+        const loadPlan = async () => (await client.query<{plan: GraphPlan}>('SELECT plan FROM pinned_plans WHERE tenant_id=$1 AND workspace_id=$2 AND hash=$3', [scope.tenantId,scope.workspaceId,run.plan_hash])).rows[0]!.plan;
+        if (childWait) {
+          const now = await databaseNow(client);
+          // An expired run admits no child and takes no child result: its own timer settles it.
+          if (prior!.runDeadline !== undefined && now >= prior!.runDeadline) {
+            await client.query("UPDATE timers SET due_at=clock_timestamp()+interval '1 minute' WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4", [...key, row.id]);
+            return true;
+          }
+          const event = await observeChild(pool, client, scope, run.id, activation!, row.id, acquire);
+          if (event) {
+            const result = await (await acquire()).transition(await loadPlan(), prior, {...event, now});
+            await drop();
+            await commit(result);
+          }
+          return true;
+        }
         if (!global && !['approval','wait','retry','scheduleToClose'].includes(timer.kind) && activation?.phase !== 'task') return true;
         const id = JSON.stringify([run.id, activation?.operationId]);
         const occurrence = global ? undefined : (await client.query<{state: Occurrence}>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key,id])).rows[0]?.state;
@@ -48,21 +80,17 @@ export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope, onError:
         if (timer.token && (!occurrence?.lease || occurrence.lease.token !== timer.token || occurrence.status !== 'ready')) return true;
         // A renewal moves the same durable row, so expired lease/heartbeat events cannot survive renewal.
         if (timer.kind === 'lease' && occurrence?.lease && Date.parse(occurrence.lease.until) > now) return true;
-        const plan = (await client.query<{plan: GraphPlan}>('SELECT plan FROM pinned_plans WHERE tenant_id=$1 AND workspace_id=$2 AND hash=$3', [scope.tenantId,scope.workspaceId,run.plan_hash])).rows[0]!.plan;
+        const plan = await loadPlan();
         const error = timer.kind === 'lease' ? { code: 'LEASE_EXPIRED', retryable: true, ambiguous: occurrence?.lease?.invokeStarted ?? false }
           : { code: 'TASK_TIMEOUT', timeout: timer.kind, retryable: timer.kind === 'startToClose' };
-        acquiringWorker = true;
-        worker = await prepare();
-        acquiringWorker = false;
-        const result = await worker.transition(plan, prior, { kind: 'timer', nodeId: timer.nodeId, operationId: timer.operationId, timerKind: timer.kind, now,
+        const result = await (await acquire()).transition(plan, prior, { kind: 'timer', nodeId: timer.nodeId, operationId: timer.operationId, timerKind: timer.kind, now,
           error });
         if (occurrence && !['wait','retry'].includes(timer.kind)) {
           await client.query('UPDATE tasks SET lease_generation=lease_generation+1 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key,id]);
           await client.query('UPDATE node_occurrences SET state=$5 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4',
             [...key,id,JSON.stringify({...occurrence,status:'failed',result:{status:'failed',error}})]);
         }
-        await applyTransition(client, scope, {runId: run.id, expectedRevision: BigInt(run.revision), state: graphView(run.id,result), events: result.events, tasks: graphTasks(result), timers: graphTimers(result), outbox: [], audit: []}, {async append() {}});
-        await saveGraph(client,scope,run.id,result.state);
+        await commit(result);
         return true;
       } catch (error) {
         // Acquisition has not started a transition. All other timer failures count,
@@ -92,6 +120,8 @@ export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope, onError:
               result = await worker.transition(plan,result.state,{kind:'timer',nodeId:row.payload.nodeId,operationId:row.payload.operationId,timerKind:row.payload.kind,now:await databaseNow(client)});
               result.events.unshift(...events);
             }
+            // A failed try may still hold the worker it took, even without a failure handler.
+            await worker?.close();
             await applyTransition(client,scope,{runId:run.id,expectedRevision:BigInt(run.revision),state:graphView(run.id,result),events:result.events,tasks:graphTasks(result),timers:graphTimers(result),outbox:[],audit:[]},{async append() {}});
             await saveGraph(client,scope,run.id,result.state);
             await client.query('DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4',[...key,row.id]);

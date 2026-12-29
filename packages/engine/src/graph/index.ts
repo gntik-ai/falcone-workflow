@@ -3,7 +3,7 @@ import { duration } from './duration.js';
 import { retryable, retryDelay } from './retry.js';
 import { settleFailure } from './failure.js';
 import { evaluation } from './expressions.js';
-import { task } from './task.js';
+import { childInput, task } from './task.js';
 import { branch } from './branch.js';
 import { sequence } from './sequence.js';
 import { parallel } from './parallel.js';
@@ -106,6 +106,18 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
         if (activation.deadline !== undefined) timer(activation, 'scheduleToClose', activation.deadline);
         break;
       }
+      case 'sub-flow': {
+        try { activation.child = childInput(node, nodeContext(activation), itemEvaluator(activation)); } catch (error) {
+          if (activation.mapIndex === undefined) throw error;
+          failAttempt(activation, { code: 'INVALID_EXPRESSION', retryable: false });
+          break;
+        }
+        // The parent only waits: the durable 'child' timer creates the child and observes its end.
+        activation.operationId = operation(id); activation.phase = 'subflow';
+        started.input = activation.child.input;
+        timer(activation, 'child', now);
+        break;
+      }
       case 'map': {
         const source = node.collection;
         const collection = evaluator.expression(source.startsWith('${') ? source.slice(2, -1) : source, context());
@@ -177,10 +189,12 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
     const payload = { nodeId: activation.id, operationId: activation.operationId!, kind };
     result.commands.push({ kind: 'timer', id: JSON.stringify([payload.operationId, kind]), dueAt, payload });
   };
+  const nodeContext = (activation: Activation) => ({ ...context(), ...(activation.mapIndex === undefined ? {} : { index: activation.mapIndex, item: state.activations[activation.parent!]!.map!.collection[activation.mapIndex] }) });
+  const itemEvaluator = (activation: Activation) => activation.mapIndex === undefined ? evaluator : evaluation(pumpContexts.get(activation.parent!));
   const dispatch = (node: Extract<Node, {type: 'task'}>, activation: Activation) => {
     activation.operationId = operation(activation.id); activation.phase = 'task'; delete activation.nextAt;
     // Each item owns its input budget; siblings must not exhaust it during a pump.
-    const command = activation.task ?? task(node, { ...context(), ...(activation.mapIndex === undefined ? {} : { index: activation.mapIndex, item: state.activations[activation.parent!]!.map!.collection[activation.mapIndex] }) }, activation.mapIndex === undefined ? evaluator : evaluation(pumpContexts.get(activation.parent!)));
+    const command = activation.task ?? task(node, nodeContext(activation), itemEvaluator(activation));
     activation.task = command;
     result.commands.push({ ...command, ...(activation.operationId === node.id ? {} : { operationId: activation.operationId }),
       ...(node.retryPolicy ? { attempt: activation.attempt ?? 1, retryPolicy: node.retryPolicy } : {}) });
@@ -199,7 +213,8 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
         const parent = state.activations[activation.parent!]!;
         const mapNode = nodes.get(parent.id)! as Extract<Node, {type:'map'}>;
         if (mapNode.failurePolicy.mode === 'continue') {
-          activation.output = { error: { code: (error as {code?: string} | null)?.code ?? 'TASK_FAILED' } };
+          const { code, childCode } = (error ?? {}) as { code?: string; childCode?: string };
+          activation.output = { error: { code: code ?? 'TASK_FAILED', ...(childCode === undefined ? {} : { childCode }) } };
           end(activation); return;
         }
       }

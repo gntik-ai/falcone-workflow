@@ -106,7 +106,7 @@ Interpreter state is stored in a tenant/workspace/run-scoped internal occurrence
 with id `[runId,null]`, without a task row. Public `RunView` contains no interpreter
 state. Additive migration 006 adds a nullable timer payload and a partial due index; older timer rows retain their format. Node lifecycle events are
 persisted atomically with state/tasks. Restart recovery requires only PostgreSQL.
-Approvals, schedules, maps, subflows and cancellation remain outside this beta.
+Schedules remain outside this beta.
 
 Workers can POST `/worker/claim` with `{ "taskTypes": ["http.request"] }` to
 select known types. Missing `taskTypes` preserves the functions-only claim.
@@ -242,9 +242,9 @@ deadline bounds the whole transition. Retained map results are limited to 1 MiB.
 
 RC 1 maps use `type: "map"`, a CEL `collection` expression, `maxItems` (1–200),
 `maxConcurrency` (1–10), `failurePolicy: {mode: "continue" | "fail-fast"}`,
-and a single task `body` without `next`. The map itself may have `next`.
+and a single task or sub-flow `body` without `next`. The map itself may have `next`.
 Body inputs have `item` and zero-based `index` alongside `input` and `nodes`.
-Maps may appear in parallel branches; map bodies cannot contain flows or maps.
+Maps may appear in parallel branches; map bodies cannot contain chains or maps.
 
 The collection is evaluated once and persisted before dispatch. Non-list values
 fail with `MAP_COLLECTION_NOT_LIST`; lists exceeding `maxItems` fail with
@@ -306,3 +306,70 @@ idempotent replay. The published run-controls schema and generated types include
 this outcome and the optional node `output` field. Reruns get fresh deadlines and handler state. All lifecycle state and
 timers use existing tenant-scoped records; no migration is required. Definitions
 without these fields keep their existing behavior.
+
+## Sub-flow steps (RC 1, non-production)
+
+A sub-flow step runs another published flow of the same tenant and workspace and
+waits for its result. It may also be the body of a map, where `input` expressions
+see `item` and `index`.
+
+```json
+{
+  "id": "invoice", "type": "sub-flow", "name": "Make the invoice",
+  "flowRef": "billing/invoice", "definitionVersion": "3",
+  "compiledPlanHash": "sha256:<the child's publication digest>",
+  "input": { "orderId": "${input.orderId}" },
+  "next": "send"
+}
+```
+
+The caller pins the child's version and plan digest, so a run never changes
+version. `input` is an object of at most 256 KiB, evaluated once when the step
+starts; the child validates it like any run input. A child published as an
+alpha `sequence` accepts no input. There is no retry policy on the step, and no
+workspace field: the child can only be started in the parent's own scope.
+
+Publication walks the pinned children and refuses, with the node id:
+
+- `unknown_plan`: no such plan in this tenant and workspace (another workspace's
+  plan is indistinguishable from a missing one);
+- `unsupported_version`: the digest belongs to another definition version;
+- `sub_flow_recursion`: a chain would contain the same `flowRef`, in any version;
+- `sub_flow_depth_exceeded`: more than five sub-flow levels below the root;
+- `unsupported_node`: input given to a `sequence` child.
+
+The parent holds no worker and no task while it waits. A durable `child` timer
+creates the child run (once per step activation), and the child's terminal commit
+makes that timer due again; a one minute poll backs the wake-up. The child is a
+normal run with its own id and execution authority, linked through
+`parent_id`/`root_id` (additive migration 009). Its output is the step's output.
+
+A step that cannot succeed fails with `SUB_FLOW_FAILED`, a stable `childCode` and,
+when a child exists, `childRunId`. `childCode` is the failed child's own error
+code, or `CHILD_CANCELLED` when the child was cancelled directly, `INVALID_INPUT`,
+`UNKNOWN_PLAN`, `UNSUPPORTED_VERSION`, `SUB_FLOW_RECURSION`,
+`SUB_FLOW_DEPTH_EXCEEDED` (the last two recheck at run time what publication
+refuses) or `OUTPUT_TOO_LARGE` (over 1 MiB). A `continue` map keeps
+`{error: {code, childCode}}` at the item's index.
+
+Whenever a step stops being live (parent cancelled, `timeout` expired, a sibling
+failed, fail-fast map), its child and every run below it are cancelled in the same
+transaction, with `run.cancelled` reason `PARENT_STOPPED`. Cancelling a child does
+not cancel its parent; it fails the parent's step. A rerun of a child is a new
+run without a parent.
+
+Cancelling children waits for their run locks. A transaction therefore returns its
+graph worker to the pool before it persists a transition, so that children waiting
+for a worker under those locks can finish.
+
+`GET /runs/{id}/nodes` links both directions: a step lists `children`
+(`runId`, and `index` in a map), and a child's answer carries `parent`
+(`runId`, `nodeId`, `index`).
+
+Execution authority for a child's `functions.invoke` task resolves only when the
+engine created the link and every ancestor is live with unrevoked authority. The
+worker image must be updated with the engine: older workers refuse child tasks.
+
+Rollback: apply migration 009 before starting the new engine. An older engine
+refuses to publish these definitions but cannot progress runs of already published
+ones; cancel them before rolling back.

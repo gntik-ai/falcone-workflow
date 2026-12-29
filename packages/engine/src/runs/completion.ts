@@ -71,6 +71,8 @@ export async function completeTask(pool: pg.Pool, scope: VerifiedScope, completi
       const result = await worker.transition(plan, prior, completion.result.status === 'completed'
         ? { kind: 'completed', nodeId: occurrence.graphNodeId ?? completion.operationId, output: completion.result.output, now }
         : { kind: 'failed', nodeId: occurrence.graphNodeId ?? completion.operationId, error: completion.result.error, now });
+      // Persistence may wait for child run locks, whose holders may be waiting for a worker.
+      await worker.close();
       const revision = await applyTransition(client, scope, { runId: completion.runId, expectedRevision: BigInt(run.revision), state: graphView(completion.runId, result), events: result.events, tasks: graphTasks(result), timers: graphTimers(result), outbox: [], audit: [] }, { async append() {} });
       await saveGraph(client, scope, completion.runId, result.state);
       await client.query('UPDATE node_occurrences SET state=$5 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, id, JSON.stringify({ ...occurrence, status: completion.result.status === 'completed' ? 'done' : 'failed', result: completion.result })]);

@@ -37,7 +37,7 @@ export function createAlphaWorkerBootstrap(options: AlphaWorkerBootstrapOptions)
       try {
         if (reference.name !== config.invokeRouteSecret.name || reference.key !== config.invokeRouteSecret.key ||
           lineage.tenantId !== scope.tenantId || lineage.workspaceId !== scope.workspaceId ||
-          lineage.rootRunId !== lineage.runId || !lineage.authorityReference) throw new AuthorizationFailure();
+          !lineage.rootRunId || !lineage.authorityReference) throw new AuthorizationFailure();
         const signal = AbortSignal.timeout(timeoutMs);
         // Bound credential acquisition as well as the HTTP roundtrip. Losing work
         // cannot proceed to a Secret read after timeout.

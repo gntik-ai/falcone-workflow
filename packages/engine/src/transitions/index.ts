@@ -32,8 +32,8 @@ export async function commitTransition(pool: pg.Pool, scope: VerifiedScope, chan
 export async function applyTransition(client: pg.PoolClient, scope: VerifiedScope, change: Transition,
   outbox: TransactionOutbox): Promise<bigint> {
     const key = [scope.tenantId, scope.workspaceId, change.runId];
-    const run = await client.query<{ revision: string }>(
-      'SELECT revision FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3 FOR UPDATE', key);
+    const run = await client.query<{ revision: string; parent_id: string | null; parent_operation_id: string | null }>(
+      'SELECT revision,parent_id,parent_operation_id FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3 FOR UPDATE', key);
     const actual = run.rows[0] ? BigInt(run.rows[0].revision) : undefined;
     if (actual !== change.expectedRevision) throw new RevisionConflict(change.runId, change.expectedRevision, actual);
     const last = await client.query<{ sequence: string }>(
@@ -44,6 +44,12 @@ export async function applyTransition(client: pg.PoolClient, scope: VerifiedScop
     await client.query(`UPDATE runs SET state=$4, revision=revision+1,
       finished_at=CASE WHEN $4::jsonb->>'executionStatus'='terminal' THEN COALESCE(finished_at,clock_timestamp()) ELSE finished_at END
       WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3`, [...key, JSON.stringify(change.state)]);
+    // A finished child wakes its parent's wait in the same commit. Only the timer row is written: the
+    // parent run is never locked from below, so parent-to-child locking cannot deadlock against it.
+    const { parent_id: parent, parent_operation_id: operation } = run.rows[0]!;
+    if (parent && operation && (change.state as { executionStatus?: string }).executionStatus === 'terminal') await client.query(
+      'UPDATE timers SET due_at=clock_timestamp() WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4',
+      [scope.tenantId, scope.workspaceId, parent, JSON.stringify([operation, 'child'])]);
     for (const task of change.tasks) {
       if (task.occurrence !== undefined) await client.query(
         `INSERT INTO node_occurrences (tenant_id,workspace_id,run_id,id,state)

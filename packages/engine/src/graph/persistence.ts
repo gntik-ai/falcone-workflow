@@ -1,10 +1,16 @@
 import type pg from 'pg';
 import type { VerifiedScope } from '../persistence/index.js';
 import type { RunView } from '../runs/index.js';
+import { applyTransition } from '../transitions/index.js';
 import type { GraphResult, GraphState } from './types.js';
 /** Interpreter state lives in a separate occurrence, never in the public run state. */
 export const graphStateId = (runId: string) => JSON.stringify([runId, null]);
+/** Callers release their graph worker first: this waits for child run locks, held by transactions that may need one. */
 export async function saveGraph(client: pg.PoolClient, scope: VerifiedScope, runId: string, state: GraphState) {
+  // Children of steps that are no longer live end in this transaction. Their rows are locked before this
+  // run's timers are deleted: a finishing child holds its own lock while it wakes the parent's timer.
+  await cancelChildren(client, scope, runId, state.status === 'running'
+    ? Object.values(state.activations).filter(a => !a.done && a.phase === 'subflow').map(a => a.operationId!) : []);
   await client.query(`INSERT INTO node_occurrences (tenant_id,workspace_id,run_id,id,state) VALUES ($1,$2,$3,$4,$5)
     ON CONFLICT (tenant_id,workspace_id,id) DO UPDATE SET state=EXCLUDED.state`,
     [scope.tenantId, scope.workspaceId, runId, graphStateId(runId), JSON.stringify(state)]);
@@ -37,4 +43,32 @@ export function graphTimers(result: GraphResult) {
 /** The only clock used by graph transitions in production. */
 export async function databaseNow(client: pg.PoolClient): Promise<number> {
   return Number((await client.query<{ now: string }>("SELECT (extract(epoch FROM clock_timestamp())*1000)::text AS now")).rows[0]!.now);
+}
+
+export interface LockedRun { revision: string; state: RunView; interpreter_version: string }
+/** Terminal cancel of a run whose row the caller has locked, and of every run below it. */
+export async function cancelLocked(client: pg.PoolClient, scope: VerifiedScope, runId: string, run: LockedRun, reason?: string): Promise<RunView['terminalOutcome']> {
+  const key = [scope.tenantId, scope.workspaceId, runId];
+  const state: RunView = { runId, acceptance: 'accepted', executionStatus: 'terminal', terminalOutcome: 'cancelled' };
+  const events: unknown[] = [];
+  if (run.interpreter_version === 'beta-graph-v1') {
+    const graph = (await client.query<{ state: GraphState }>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, graphStateId(runId)])).rows[0]?.state;
+    if (graph) {
+      for (const activation of Object.values(graph.activations)) if (!activation.done) { activation.done = true; activation.aborted = true; events.push({ kind: 'node.ended', nodeId: activation.id, outcome: 'cancelled' }); }
+      graph.status = graph.failureStarted ? 'failed' : 'cancelled';
+      if (graph.failureStarted) { state.terminalOutcome = 'failed'; state.error = graph.originalError; }
+      await saveGraph(client, scope, runId, graph);
+    }
+  }
+  events.push({ kind: 'run.cancelled', ...(reason === undefined ? {} : { reason }) });
+  await applyTransition(client, scope, { runId, expectedRevision: BigInt(run.revision), state, events, tasks: [], timers: [], outbox: [], audit: [] }, { async append() {} });
+  // Nothing more is handed out and no timer may fire for this run.
+  await client.query('DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3', key);
+  return state.terminalOutcome;
+}
+async function cancelChildren(client: pg.PoolClient, scope: VerifiedScope, runId: string, live: string[]) {
+  const children = (await client.query<LockedRun & { id: string }>(`SELECT id,revision,state,interpreter_version FROM runs
+    WHERE tenant_id=$1 AND workspace_id=$2 AND parent_id=$3 AND state->>'executionStatus'<>'terminal' AND parent_operation_id<>ALL($4::text[])
+    ORDER BY id FOR UPDATE`, [scope.tenantId, scope.workspaceId, runId, live])).rows;
+  for (const child of children) await cancelLocked(client, scope, child.id, child, 'PARENT_STOPPED');
 }

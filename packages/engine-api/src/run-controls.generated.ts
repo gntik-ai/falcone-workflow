@@ -72,11 +72,13 @@ export type RunNode = {
   "endedAt"?: string;
   "decision"?: ApprovalDecision;
   "output"?: unknown;
+  "children"?: Array<ChildRunLink>;
 };
 
 export type RunNodes = {
   "runId": string;
   "nodes": Array<RunNode>;
+  "parent"?: ParentRunLink;
 };
 
 export type InvalidRequest = {
@@ -117,6 +119,17 @@ export type AlreadyDecided = {
 
 export type NotWaiting = {
   "reason": "not_waiting";
+};
+
+export type ChildRunLink = {
+  "runId": string;
+  "index"?: number;
+};
+
+export type ParentRunLink = {
+  "runId": string;
+  "nodeId": string;
+  "index"?: number;
 };
 
 export interface RunOperations {
