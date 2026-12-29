@@ -26,6 +26,12 @@ test("the additive schema never redefines the pinned alpha contract", () => {
 
 test("documented bounds and closed lists", () => {
   const param = (path: string, name: string) => doc.paths[path].get.parameters.find((p: any) => p.name === name).schema;
+  assert.equal(param("/runs", "status").type, "array");
+  assert.equal(param("/runs", "status").maxItems, 7);
+  assert.equal(param("/runs", "status").items.enum.length, 8);
+  for (const name of ["startedAfter", "startedBefore"]) assert.equal(param("/runs", name).format, "date-time");
+  const status = doc.paths["/runs"].get.parameters.find((p: any) => p.name === "status");
+  assert.equal(status.style, "form"); assert.equal(status.explode, true);
   assert.equal(param("/runs/{runId}/events", "limit").maximum, 500);
   assert.equal(param("/runs/{runId}/events", "wait").maximum, 20);
   assert.deepEqual(param("/runs/{runId}/events", "include").enum, ["data"]);

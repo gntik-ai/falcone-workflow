@@ -9,7 +9,7 @@
     "/runs": {
       "get": {
         "operationId": "listRuns",
-        "description": "Newest first by database creation time, then run id. The cursor is a keyset, so it stays stable while runs are added. Items carry no input, output or error data. `status` filters by execution status (pending, running, waiting, terminal) or by terminal outcome (succeeded, failed, cancelled, terminated). Runs created before this beta have no startedAt and sort last.",
+        "description": "Newest first by database creation time, then run id. The cursor is a keyset, so it stays stable while runs are added. Items carry no input, output or error data. `status` filters by execution status (pending, running, waiting, terminal) or by terminal outcome (succeeded, failed, cancelled, terminated). Runs created before this beta have no startedAt and sort last. startedAfter is inclusive and startedBefore exclusive; both require RFC 3339 with a time zone. Empty or reversed ranges are invalid. Repeated status values are ORed (at most seven). All filters combine; a cursor is bound to the tenant, workspace, flow, statuses and time bounds, but limit may change. Facade request form: GET /runs?flowRef=orders&startedAfter=2026-12-29T00%3A00%3A00Z&startedBefore=2026-12-30T00%3A00%3A00Z&status=running&status=failed&limit=50; subsequent pages append &cursor=<URL-encoded nextCursor> with the same filters.",
         "parameters": [
           {
             "name": "flowRef",
@@ -23,18 +23,25 @@
             "name": "status",
             "in": "query",
             "schema": {
-              "type": "string",
-              "enum": [
-                "pending",
-                "running",
-                "waiting",
-                "terminal",
-                "succeeded",
-                "failed",
-                "cancelled",
-                "terminated"
-              ]
-            }
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 7,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "running",
+                  "waiting",
+                  "terminal",
+                  "succeeded",
+                  "failed",
+                  "cancelled",
+                  "terminated"
+                ]
+              }
+            },
+            "style": "form",
+            "explode": true
           },
           {
             "name": "limit",
@@ -54,6 +61,24 @@
               "minLength": 1
             },
             "description": "Opaque; the nextCursor of the previous page."
+          },
+          {
+            "name": "startedAfter",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Inclusive lower bound."
+          },
+          {
+            "name": "startedBefore",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Exclusive upper bound."
           }
         ],
         "responses": {
@@ -68,7 +93,7 @@
             }
           },
           "400": {
-            "description": "Unknown, repeated or invalid query parameter.",
+            "description": "Unknown, invalid or disallowed repeated parameter, empty range, or cursor reused with different filters.",
             "content": {
               "application/json": {
                 "schema": {

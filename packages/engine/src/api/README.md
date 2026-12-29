@@ -156,8 +156,12 @@ sibling workspace gets `404 {"reason":"not_found"}` on every one. Contract:
 `packages/engine-api/contracts/engine-run-controls-v1/schema.json` (merged into the
 pinned run contract at load time; the pinned alpha files are untouched).
 
-- `GET /runs?flowRef=&status=&limit=&cursor=`: newest first (database creation time, then
-  id), keyset cursor, `limit` at most 200. Items: `runId, flowRef, definitionVersion,
+- `GET /runs?flowRef=&status=&startedAfter=&startedBefore=&limit=&cursor=`: newest first (database creation time, then
+  id; unknown creation times sort last), keyset cursor, `limit` at most 200.
+  `startedAfter` is inclusive and `startedBefore` exclusive; both require RFC 3339
+  timestamps with a time zone. Invalid bounds or an empty range return 400.
+  Repeat `status` up to seven times to select several states. All filters combine;
+  reusing a cursor with different filters returns 400. Items: `runId, flowRef, definitionVersion,
   status, outcome, startedAt, finishedAt, rerunOf`; never input, output or error.
 - `GET /runs/{id}/events?after=N&limit=M&wait=S&include=data`: `{events, nextAfter,
   terminal}`. `limit` at most 500, `wait` at most 20 seconds. Each event has `sequence`,
@@ -196,3 +200,17 @@ deadline. The field is compared as sent: `10:00:00Z` and `10:00:00+00:00`
 deadline. Omitting it preserves the existing stored request and response.
 The additive run-controls contract defines `DeadlineStartRequest` and
 `DeadlineStartRejection`; the immutable alpha pins remain unchanged.
+
+Run list deployment and rollback (issue #472): apply migration 010 before starting
+this engine image; its additive indexes and generated state column can remain on
+rollback. The stored state projection keeps planner statistics usable under RLS;
+adding them rewrites `runs`, so allow for the migration's table lock. Falcone request form:
+`GET /runs?flowRef=orders&status=running&status=failed&startedAfter=2026-12-29T00%3A00%3A00Z&startedBefore=2026-12-30T00%3A00%3A00Z&limit=50`.
+For subsequent pages append `&cursor=<nextCursor>` with the same filters.
+The filter-bound three-part cursors intentionally reject older two-part cursors
+with 400; clients paging during deployment must restart. On rollback, the previous
+image rejects three-part cursors with 400, so those clients must also restart.
+Requests without cursors retain their existing behavior.
+
+Migration 010 drops the unused `runs_newest` expression index. After rollback,
+the previous image still works but its expression ordering loses that index.

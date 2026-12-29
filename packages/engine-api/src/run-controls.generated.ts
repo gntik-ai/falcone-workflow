@@ -133,7 +133,7 @@ export type ParentRunLink = {
 };
 
 export interface RunOperations {
-  listRuns: { request: { flowRef: string; status: "pending" | "running" | "waiting" | "terminal" | "succeeded" | "failed" | "cancelled" | "terminated"; limit: number; cursor: string }; responses: {
+  listRuns: { request: { flowRef: string; status: Array<"pending" | "running" | "waiting" | "terminal" | "succeeded" | "failed" | "cancelled" | "terminated">; limit: number; cursor: string; startedAfter: string; startedBefore: string }; responses: {
     200: RunList;
     400: InvalidRequest;
   } };
