@@ -1,5 +1,5 @@
 import { validateGraph, GraphDefinitionError } from '../graph/validate.js';
-import type { Graph, GraphPlan } from '../graph/types.js';
+import { MAX_SUB_FLOW_DEPTH, type ChildPlan, type Graph, type GraphPlan, type Node } from '../graph/types.js';
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { transaction, type VerifiedScope } from '../persistence/index.js';
@@ -15,7 +15,7 @@ export interface Publication extends PublishDefinitionRequest {
   definitionHash: string; compiledPlanHash: string;
   plan: GraphPlan | { interpreterVersion: 'alpha-sequence-v1'; nodes: { operationId: string; dependencies: string[]; type: 'functions.invoke'; target: string; input: Input }[] };
 }
-type Reason = 'identity_required' | 'invalid_request' | 'unsupported_version' | 'unsupported_node' | 'invalid_sequence' | 'immutable_version_conflict' | 'not_found';
+type Reason = 'unknown_plan' | 'sub_flow_recursion' | 'sub_flow_depth_exceeded' | 'identity_required' | 'invalid_request' | 'unsupported_version' | 'unsupported_node' | 'invalid_sequence' | 'immutable_version_conflict' | 'not_found';
 export class DefinitionError extends Error {
   constructor(public readonly reason: Reason, public readonly node?: string) {
     super(node ? `${reason}: ${node}` : reason); this.name = 'DefinitionError';
@@ -89,6 +89,43 @@ function verify(scope: DefinitionScope, row: Stored): Publication {
   if (canonical(expected) !== canonical(p) || row.flow_id !== p.flowRef || row.hash !== p.compiledPlanHash || row.definition_version !== p.definitionVersion || row.interpreter_version !== p.plan.interpreterVersion || canonical(row.plan) !== canonical(p.plan)) throw new Error('Corrupt stored publication');
   return p;
 }
+const subFlows = (graph: Graph) => graph.nodes.flatMap(node => {
+  const step: Node = node.type === 'map' ? node.body : node;
+  return step.type === 'sub-flow' ? [{ node: node.id, child: step }] : [];
+});
+/**
+ * Walk the pinned children within the caller's scope. A plan elsewhere is unknown. The same flowRef in any
+ * version may not contain itself, and no chain may go deeper than the limit.
+ */
+async function checkSubFlows(c: pg.PoolClient, scope: DefinitionScope, flowRef: string, graph: Graph) {
+  interface Below { flows: Set<string>; height: number }
+  const seen = new Map<string, Below>();
+  const inspect = async (child: ChildPlan & { input?: unknown }, node: string, level: number): Promise<Below> => {
+    const row = (await c.query<{ definition_version: string; plan: Publication['plan'] }>(
+      'SELECT definition_version,plan FROM pinned_plans WHERE tenant_id=$1 AND workspace_id=$2 AND flow_id=$3 AND hash=$4', [scope.tenantId, scope.workspaceId, child.flowRef, child.compiledPlanHash])).rows[0];
+    if (!row) throw new DefinitionError('unknown_plan', node);
+    if (row.definition_version !== child.definitionVersion) throw new DefinitionError('unsupported_version', node);
+    // A sequence definition accepts no run input.
+    if (!('graph' in row.plan) && child.input !== undefined && Object.keys(child.input as object).length) throw new DefinitionError('unsupported_node', node);
+    const known = seen.get(child.compiledPlanHash);
+    if (known) return known;
+    const below: Below = { flows: new Set([child.flowRef]), height: 1 };
+    if ('graph' in row.plan) for (const next of subFlows(row.plan.graph)) {
+      if (level >= MAX_SUB_FLOW_DEPTH) throw new DefinitionError('sub_flow_depth_exceeded', node);
+      const nested = await inspect(next.child, node, level + 1);
+      if (nested.flows.has(child.flowRef)) throw new DefinitionError('sub_flow_recursion', node);
+      for (const flow of nested.flows) below.flows.add(flow);
+      below.height = Math.max(below.height, nested.height + 1);
+    }
+    seen.set(child.compiledPlanHash, below);
+    return below;
+  };
+  for (const { node, child } of subFlows(graph)) {
+    const below = await inspect(child, node, 1);
+    if (below.flows.has(flowRef)) throw new DefinitionError('sub_flow_recursion', node);
+    if (below.height > MAX_SUB_FLOW_DEPTH) throw new DefinitionError('sub_flow_depth_exceeded', node);
+  }
+}
 export async function publishDefinition(pool: pg.Pool, scope: DefinitionScope, request: unknown): Promise<Result> {
   let next: Publication;
   try { next = compileDefinition(scope, request); } catch (e) { return refusal(e, object(request) && object(request.definition) && Object.hasOwn(request.definition, 'graph')); }
@@ -99,6 +136,9 @@ export async function publishDefinition(pool: pg.Pool, scope: DefinitionScope, r
     if (prior.rows[0]) {
       const p = verify(scope, prior.rows[0]);
       return canonical(p) === canonical(next) ? { status: 200, body: p } : { status: 409, body: { reason: 'immutable_version_conflict' } };
+    }
+    if ('graph' in next.plan) {
+      try { await checkSubFlows(c, scope, next.flowRef, next.plan.graph); } catch (e) { return refusal(e, true); }
     }
     await c.query('INSERT INTO pinned_plans (tenant_id,workspace_id,flow_id,hash,definition_version,interpreter_version,plan,publication) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
       [scope.tenantId, scope.workspaceId, next.flowRef, next.compiledPlanHash, next.definitionVersion, next.plan.interpreterVersion, JSON.stringify(next.plan), JSON.stringify(next)]);

@@ -39,7 +39,7 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       await admin.query(`CREATE ROLE ${runtime} LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
       await admin.query(`CREATE DATABASE ${db} OWNER ${owner}`);
       const settings = {...adminSettings,database:db,user:owner,password};
-      assert.equal(await migrate(settings,runtime),8);
+      assert.equal(await migrate(settings,runtime),9);
       assert.equal(await migrate(settings,runtime),0);
       await assert.rejects(migrate({...settings,user:runtime},runtime),/must differ/);
       pool = new pg.Pool({...settings,user:runtime});
@@ -145,11 +145,11 @@ test('migration 008 upgrades a populated version 7 database once and keeps unkno
           await old.query("INSERT INTO run_events (tenant_id,workspace_id,run_id,sequence,payload) VALUES ('t','w',$1,1,'{\"kind\":\"run.started\"}')", [id]);
         }
       } finally { await old.end(); }
-      assert.equal(await migrate(settings,runtime),1);
+      assert.equal(await migrate(settings,runtime),2);
       assert.equal(await migrate(settings,runtime),0);
       const check = new pg.Client(settings); await check.connect(); await scoped(check);
       try {
-        assert.deepEqual((await check.query('SELECT version FROM engine_migrations ORDER BY version')).rows.map(r => r.version), [1,2,3,4,5,6,7,8]);
+        assert.deepEqual((await check.query('SELECT version FROM engine_migrations ORDER BY version')).rows.map(r => r.version), [1,2,3,4,5,6,7,8,9]);
         assert.equal((await check.query("SELECT has_table_privilege($1,'public.run_control_idempotency','SELECT,INSERT') AS ok",[runtime])).rows[0].ok, true);
         assert.equal((await check.query('SELECT count(*)::int AS n FROM runs WHERE created_at IS NOT NULL')).rows[0].n, 0, 'old runs keep no invented start time');
         assert.equal((await check.query('SELECT count(*)::int AS n FROM run_events WHERE at IS NOT NULL')).rows[0].n, 0, 'old events keep no invented time');

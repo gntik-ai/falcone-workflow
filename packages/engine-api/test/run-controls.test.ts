@@ -77,3 +77,14 @@ test("approval decisions validate against the published consumer contract", () =
     assert.deepEqual(documented, schema.definitions[name]);
   }
 });
+
+test("sub-flow parent and child links match the published OpenAPI", () => {
+  assert.ok(valid("RunNodes", { runId: "p", nodes: [{ nodeId: "each", status: "running", children: [{ runId: "c", index: 0 }] }] }));
+  assert.ok(valid("RunNodes", { runId: "c", parent: { runId: "p", nodeId: "each", index: 0 }, nodes: [] }));
+  assert.equal(valid("RunNodes", { runId: "c", parent: { runId: "p" }, nodes: [] }), false);
+  assert.equal(valid("RunNode", { nodeId: "a", status: "waiting", children: [{ runId: "c", workspaceId: "w" }] }), false);
+  for (const name of ["RunNode", "RunNodes", "ChildRunLink", "ParentRunLink"]) {
+    const documented = JSON.parse(JSON.stringify(doc.components.schemas[name]).replaceAll("#/components/schemas/", "#/definitions/"));
+    assert.deepEqual(documented, schema.definitions[name]);
+  }
+});

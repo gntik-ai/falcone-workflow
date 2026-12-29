@@ -2,7 +2,7 @@ import type pg from 'pg';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { readSnapshot, transaction, type VerifiedScope } from '../persistence/index.js';
 import { applyTransition } from '../transitions/index.js';
-import { graphStateId, saveGraph } from '../graph/persistence.js';
+import { cancelLocked, graphStateId } from '../graph/persistence.js';
 import type { GraphPlan, GraphState } from '../graph/types.js';
 import { createRun, type PinnedPlan, type RunView, type StartRunRequest } from './index.js';
 import type { Occurrence } from './completion.js';
@@ -129,13 +129,21 @@ export async function listRuns(pool: pg.Pool, scope: VerifiedScope, query: Recor
     ...(rows.length > limit && last ? { nextCursor: encodeCursor([last.created, last.id]) } : {}) } };
 }
 
-export interface NodeView { nodeId: string; status: NodeStatus; attempt?: number; startedAt?: string; endedAt?: string; decision?: unknown; output?: unknown }
+export interface ChildLink { runId: string; index?: number }
+export interface ParentLink { runId: string; nodeId: string; index?: number }
+export interface NodeView { children?: ChildLink[]; nodeId: string; status: NodeStatus; attempt?: number; startedAt?: string; endedAt?: string; decision?: unknown; output?: unknown }
 export async function getRunNodes(pool: pg.Pool, scope: VerifiedScope, runId: string, query: Record<string,string> = {}): Promise<
-  { status: 200; body: { runId: string; nodes: NodeView[] } } | NotFound | BadRequest> {
+  { status: 200; body: { runId: string; parent?: ParentLink; nodes: NodeView[] } } | NotFound | BadRequest> {
   if (query.include !== undefined && query.include !== 'data') return badRequest;
   return readSnapshot(pool, scope, async client => {
-    const run = (await client.query<{ state: RunView; interpreter_version: string; plan_hash: string }>('SELECT state,interpreter_version,plan_hash FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3', [scope.tenantId, scope.workspaceId, runId])).rows[0];
+    const run = (await client.query<{ state: RunView; interpreter_version: string; plan_hash: string; parent_id: string | null; parent_node_id: string | null; parent_item_index: number | null }>('SELECT state,interpreter_version,plan_hash,parent_id,parent_node_id,parent_item_index FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3', [scope.tenantId, scope.workspaceId, runId])).rows[0];
     if (!run) return notFound;
+    const parent: { parent?: ParentLink } = run.parent_id && run.parent_node_id ? { parent: { runId: run.parent_id, nodeId: run.parent_node_id, ...(run.parent_item_index === null ? {} : { index: run.parent_item_index }) } } : {};
+    const children = new Map<string, ChildLink[]>();
+    for (const child of (await client.query<{ id: string; parent_node_id: string; parent_item_index: number | null }>(
+      `SELECT id,parent_node_id,parent_item_index FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND parent_id=$3 AND parent_node_id IS NOT NULL
+       ORDER BY parent_item_index, created_at, id`, [scope.tenantId, scope.workspaceId, runId])).rows)
+      children.set(child.parent_node_id, [...children.get(child.parent_node_id) ?? [], { runId: child.id, ...(child.parent_item_index === null ? {} : { index: child.parent_item_index }) }]);
     const plan = (await client.query<{ plan: GraphPlan | PinnedPlan }>('SELECT plan FROM pinned_plans WHERE tenant_id=$1 AND workspace_id=$2 AND hash=$3 LIMIT 1', [scope.tenantId, scope.workspaceId, run.plan_hash])).rows[0]?.plan;
     const times = new Map<string, { startedAt?: string; endedAt?: string }>();
     // A node may be activated more than once: status and attempt describe the latest activation, so the times do too.
@@ -161,17 +169,17 @@ export async function getRunNodes(pool: pg.Pool, scope: VerifiedScope, runId: st
          AND (state->'lease'->>'until')::timestamptz>clock_timestamp()`, [scope.tenantId, scope.workspaceId, runId])).rows.map(r => r.node));
       const failing = new Set<string>();
       for (let id: string | null | undefined = state?.error?.nodeId; id && Object.hasOwn(state!.activations, id) && !failing.has(id); id = state!.activations[id]!.parent) failing.add(id);
-      return { status: 200, body: { runId, nodes: [...plan.graph.nodes, ...(plan.graph.onFailure ? [plan.graph.onFailure] : [])].map((node): NodeView => {
+      return { status: 200, body: { runId, ...parent, nodes: [...plan.graph.nodes, ...(plan.graph.onFailure ? [plan.graph.onFailure] : [])].map((node): NodeView => {
         const activation = state && Object.hasOwn(state.activations, node.id) ? state.activations[node.id] : undefined;
         let status: NodeStatus;
         if (!activation) status = unreached;
         else if (activation.done) status = !activation.aborted ? 'done' : failing.has(node.id) || activation.error !== undefined ? 'failed' : 'cancelled';
-        else if (activation.phase === 'approval' || activation.phase === 'wait' || activation.phase === 'retry') status = 'waiting';
+        else if (activation.phase === 'approval' || activation.phase === 'wait' || activation.phase === 'retry' || activation.phase === 'subflow') status = 'waiting';
         else if (activation.phase === 'task') status = leased.has(node.id) ? 'running' : 'ready';
         else status = 'running';
         const decision = node.type === 'approval' && activation?.done && !activation.aborted && activation.output ? {...activation.output as Record<string,unknown>} : undefined;
         if (decision && query.include !== 'data') delete decision.comment;
-        return { nodeId: node.id, status, ...(decision ? {decision} : {}), ...(activation?.attempt !== undefined ? { attempt: activation.attempt } : {}), ...(query.include === 'data' && node.id === plan.graph.onFailure?.id && activation?.output !== undefined ? {output:activation.output} : {}), ...times.get(node.id) };
+        return { nodeId: node.id, status, ...(children.has(node.id) ? { children: children.get(node.id)! } : {}), ...(decision ? {decision} : {}), ...(activation?.attempt !== undefined ? { attempt: activation.attempt } : {}), ...(query.include === 'data' && node.id === plan.graph.onFailure?.id && activation?.output !== undefined ? {output:activation.output} : {}), ...times.get(node.id) };
       }) } };
     }
     // Alpha sequence: operation ids are the nodes.
@@ -182,7 +190,7 @@ export async function getRunNodes(pool: pg.Pool, scope: VerifiedScope, runId: st
     const ready = new Map((await client.query<{ op: string; state: Occurrence }>(
       `SELECT t.operation_id AS op, n.state FROM tasks t JOIN node_occurrences n ON (n.tenant_id,n.workspace_id,n.id)=(t.tenant_id,t.workspace_id,t.id)
        WHERE t.tenant_id=$1 AND t.workspace_id=$2 AND t.run_id=$3`, [scope.tenantId, scope.workspaceId, runId])).rows.map(r => [r.op, r.state] as const));
-    return { status: 200, body: { runId, nodes: operations.map((nodeId): NodeView => {
+    return { status: 200, body: { runId, ...parent, nodes: operations.map((nodeId): NodeView => {
       const occurrence = ready.get(nodeId);
       const status: NodeStatus = done.get(nodeId) ?? (occurrence?.status === 'ready' ? (finished ? (outcome === 'cancelled' ? 'cancelled' : 'failed') : occurrence.lease ? 'running' : 'ready') : unreached);
       return { nodeId, status };
@@ -204,22 +212,8 @@ export async function cancelRun(pool: pg.Pool, scope: VerifiedScope, runId: stri
       return { status, body };
     };
     if (run.state.executionStatus === 'terminal') return remember(409, { reason: 'already_terminal', runId, executionStatus: 'terminal', terminalOutcome: run.state.terminalOutcome });
-    const state: RunView = { runId, acceptance: 'accepted', executionStatus: 'terminal', terminalOutcome: 'cancelled' };
-    const events: unknown[] = [];
-    if (run.interpreter_version === 'beta-graph-v1') {
-      const graph = (await client.query<{ state: GraphState }>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, graphStateId(runId)])).rows[0]?.state;
-      if (graph) {
-        for (const activation of Object.values(graph.activations)) if (!activation.done) { activation.done = true; activation.aborted = true; events.push({ kind: 'node.ended', nodeId: activation.id, outcome: 'cancelled' }); }
-        graph.status = graph.failureStarted ? 'failed' : 'cancelled';
-        if (graph.failureStarted) { state.terminalOutcome = 'failed'; state.error = graph.originalError; }
-        await saveGraph(client, scope, runId, graph);
-      }
-    }
-    events.push({ kind: 'run.cancelled', ...(request.reason === undefined ? {} : { reason: request.reason }) });
-    await applyTransition(client, scope, { runId, expectedRevision: BigInt(run.revision), state, events, tasks: [], timers: [], outbox: [], audit: [] }, { async append() {} });
-    // Nothing more is handed out and no timer may fire for this run.
-    await client.query('DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3', key);
-    return remember(200, { runId, executionStatus: 'terminal', terminalOutcome: state.terminalOutcome });
+    const terminalOutcome = await cancelLocked(client, scope, runId, run, request.reason);
+    return remember(200, { runId, executionStatus: 'terminal', terminalOutcome });
   });
 }
 

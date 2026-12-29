@@ -797,6 +797,13 @@
           },
           "output": {
             "description": "Failure handler result, included only when include=data is requested."
+          },
+          "children": {
+            "type": "array",
+            "description": "Child runs started by this sub-flow step, or by a map of sub-flows with the item index.",
+            "items": {
+              "$ref": "#/components/schemas/ChildRunLink"
+            }
           }
         }
       },
@@ -817,6 +824,9 @@
             "items": {
               "$ref": "#/components/schemas/RunNode"
             }
+          },
+          "parent": {
+            "$ref": "#/components/schemas/ParentRunLink"
           }
         }
       },
@@ -965,6 +975,45 @@
             "enum": [
               "not_waiting"
             ]
+          }
+        }
+      },
+      "ChildRunLink": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runId"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ParentRunLink": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runId",
+          "nodeId"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "nodeId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       }

@@ -38,6 +38,7 @@ export async function decideNode(pool: pg.Pool, scope: DefinitionScope, runId: s
     const result = await worker.transition(plan,prior,expired
       ? {kind:'timer',nodeId,operationId:a.operationId!,timerKind:'approval',now}
       : {kind:'completed',nodeId,output,now});
+    await worker.close(); // Never hold a worker while waiting for child run locks.
     if (!expired) {
       result.state.decisions ??= {};
       Object.defineProperty(result.state.decisions,receiptKey,{value:output,enumerable:true,writable:true,configurable:true});

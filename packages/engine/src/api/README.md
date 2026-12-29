@@ -169,7 +169,8 @@ pinned run contract at load time; the pinned alpha files are untouched).
   engine stops (`signal` option of `createEngineHttpHandler`); resume from `nextAfter`.
 - `GET /runs/{id}/nodes?include=data`: per plan node `status` (pending, ready, running, waiting, done,
   failed, skipped, cancelled), `attempt`, `startedAt`, `endedAt`, and `decision` when decided.
-  Decision comments appear only with `include=data`.
+  Decision comments appear only with `include=data`. Sub-flow steps (and maps of them) list
+  `children` as `{runId, index?}`; a child run's answer carries `parent: {runId, nodeId, index?}`.
 - `POST /runs/{id}/nodes/{nodeId}/decision {idempotencyKey, approved, comment?, decidedBy}`:
   decides a waiting approval; `decidedBy` must equal the verified assertion actor. Returns
   `{approved, comment, decidedBy, decidedAt}`. The same key replays the receipt; conflicts

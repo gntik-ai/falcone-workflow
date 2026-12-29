@@ -20,15 +20,25 @@ export const waitSchema = {
 
 export const approvalSchema = {type:'object',additionalProperties:false,required:['id','type'],properties:{id:{type:'string',minLength:1},type:{const:'approval'},next:{type:'string',minLength:1},timeout:{type:'string',minLength:1},onTimeout:{enum:['fail','reject']},name:{type:'string'},description:{type:'string'}}};
 
-/** The body is a single task, never an arbitrary graph. */
-export const mapSchema = (taskSchema: object) => ({
+/** The child is pinned: a run never changes version after publication. */
+export const subFlowSchema = {
+  type:'object',additionalProperties:false,required:['id','type','flowRef','definitionVersion','compiledPlanHash'],
+  properties: {
+    id:{type:'string',minLength:1},type:{const:'sub-flow'},name:{type:'string'},description:{type:'string'},next:{type:'string',minLength:1},
+    flowRef:{type:'string',minLength:1},definitionVersion:{type:'string',minLength:1},
+    compiledPlanHash:{type:'string',pattern:'^sha256:[a-f0-9]{64}$'},input:{type:'object'},
+  },
+};
+
+/** The body is a single task or sub-flow, never an arbitrary graph. */
+export const mapSchema = (taskSchema: object, childSchema: object) => ({
   type: 'object', additionalProperties: false,
   required: ['id', 'type', 'collection', 'maxItems', 'maxConcurrency', 'failurePolicy', 'body'],
   properties: {
     id: {type:'string',minLength:1}, type: {const:'map'}, name:{type:'string'}, description:{type:'string'}, next:{type:'string',minLength:1},
     collection:{type:'string',minLength:1}, maxItems:{type:'integer',minimum:1,maximum:200}, maxConcurrency:{type:'integer',minimum:1,maximum:10},
     failurePolicy:{type:'object',additionalProperties:false,required:['mode'],properties:{mode:{enum:['fail-fast','continue']}}},
-    body: taskSchema,
+    body: {oneOf: [taskSchema, childSchema]},
   },
 });
 

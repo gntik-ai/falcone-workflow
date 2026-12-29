@@ -146,7 +146,9 @@ security-qualification question. The pull request must carry this same limit.
 This change is an R3 credential path requiring a second reviewer and explicit
 administrator approval before merge. Merge only: no deployment, image publication
 or real credential. #275 remains open. Per-task capabilities, renewal, revocation
-APIs, child and retry lineage and other task types remain deferred. Record the
+APIs, retry lineage and other task types remain deferred. A sub-flow child's claim has a
+`rootRunId` other than its `runId`; the engine's resolve-authority answer alone decides
+whether that lineage is authorized. Record the
 merged commit and root test output after publication; verify #420 consumes these
 exports. Falcone #2166 remains the first staging flow evidence. To roll back, stop
 worker invocation using administrator controls, then revert through review;
