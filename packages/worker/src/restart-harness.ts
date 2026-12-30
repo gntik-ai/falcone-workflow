@@ -45,6 +45,12 @@ export class RestartHarness {
   cut = false;
   sockets = new Set<Socket>();
   servers: Server[] = [];
+  constructor() { this.observePool(this.admin); }
+  private observePool(pool: ReturnType<typeof runtimePool>) {
+    // Backend termination can reach an idle client after its query has returned.
+    // pg removes that client; retain the diagnostic without an unhandled event.
+    pool.on('error', error => this.logs.push(`${error.stack ?? String(error)}\n`));
+  }
   forwarder = tcpServer(socket => {
     if (this.cut) { socket.destroy(); return; }
     const upstream = connect(Number(process.env.PGPORT), process.env.PGHOST!);
@@ -61,6 +67,8 @@ export class RestartHarness {
     await migrate({ ...base, user: this.owner }, this.runtime);
     this.control = runtimePool({ ...base, user: process.env.PGUSER!, password: process.env.PGPASSWORD! });
     this.pool = runtimePool(base);
+    this.observePool(this.control);
+    this.observePool(this.pool);
     const port = await listen(this.forwarder);
     const keys = generateKeyPairSync('ed25519');
     const falcone = createServer(async (req, res) => {
