@@ -80,6 +80,16 @@ export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope, onError:
         if (timer.token && (!occurrence?.lease || occurrence.lease.token !== timer.token || occurrence.status !== 'ready')) return true;
         // A renewal moves the same durable row, so expired lease/heartbeat events cannot survive renewal.
         if (timer.kind === 'lease' && occurrence?.lease && Date.parse(occurrence.lease.until) > now) return true;
+        if (timer.kind === 'lease' && occurrence?.lease?.invokeStarted === false) {
+          // A claim reserves execution; only the durable begin marker admits an
+          // outside effect. Losing an unstarted reservation must not exhaust the
+          // execution retry budget (including maxAttempts: 1).
+          await client.query('UPDATE tasks SET lease_generation=lease_generation+1 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key,id]);
+          await client.query("UPDATE node_occurrences SET state=state-'lease' WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4", [...key,id]);
+          await client.query(`DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3
+            AND payload->>'operationId'=$4 AND payload->>'kind' IN ('lease','heartbeat','startToClose')`, [...key,timer.operationId]);
+          return true;
+        }
         const plan = await loadPlan();
         const error = timer.kind === 'lease' ? { code: 'LEASE_EXPIRED', retryable: true, ambiguous: occurrence?.lease?.invokeStarted ?? false }
           : { code: 'TASK_TIMEOUT', timeout: timer.kind, retryable: timer.kind === 'startToClose' };

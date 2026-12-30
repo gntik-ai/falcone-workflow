@@ -53,7 +53,7 @@ function origin(value: string): string {
 }
 
 /** Validate before credential resolution or network I/O; no retries of invocation. */
-export async function executeTask(value: unknown, options: WorkerOptions): Promise<void> {
+export async function executeTask(value: unknown, options: WorkerOptions, signal?: AbortSignal): Promise<void> {
   if (!options.alpha) return;
   try { validateTask(value, options.scope); }
   catch {
@@ -118,8 +118,23 @@ export async function executeTask(value: unknown, options: WorkerOptions): Promi
   credential = '';
   headers.authorization = '';
   // Reporting failure must never cause another invocation.
-  if (failure) await options.dispatch.fail(task, failure);
-  else await options.dispatch.complete(task, output);
+  const reportSignal = AbortSignal.any([AbortSignal.timeout(Math.max(1, Date.parse(task.leaseUntil) - Date.now())), ...(signal ? [signal] : [])]);
+  while (!reportSignal.aborted && Date.now() < Date.parse(task.leaseUntil)) {
+    let onAbort: () => void = () => {};
+    try {
+      await Promise.race([
+        failure ? options.dispatch.fail(task, failure) : options.dispatch.complete(task, output),
+        new Promise<never>((_, reject) => {
+          onAbort = () => reject(reportSignal.reason);
+          reportSignal.addEventListener('abort', onAbort, { once: true });
+        }),
+      ]);
+      return; // Includes stale/duplicate replies: the engine has decided the claim.
+    } catch {
+      if (reportSignal.aborted) return;
+      await delay(500, undefined, { signal: reportSignal }).catch(() => {});
+    } finally { reportSignal.removeEventListener('abort', onAbort); }
+  }
 }
 class InvokeFailure extends Error {
   constructor(readonly code: string, reason: string) { super(reason); }
@@ -131,11 +146,12 @@ export async function runWorker(options: WorkerOptions, signal: AbortSignal): Pr
   while (!signal.aborted) {
     try {
       const task = await options.dispatch.claim();
-      if (task !== null) await executeTask(task, options);
+      if (task !== null) await executeTask(task, options, signal);
       failures = 0;
       if (task !== null) continue;
     } catch {
-      // Retry polling only, never the invocation or a report with unknown outcome.
+      // Retry polling, never the invocation. executeTask retries only the final
+      // report with unknown outcome, bounded by the lease and worker shutdown.
       // A persisted begin marker makes any later reclaim ambiguous.
       failures = Math.min(failures + 1, 6);
     }

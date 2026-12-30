@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
@@ -73,7 +74,7 @@ test('configuration fails closed and cannot select private or non Ed25519 keys',
 
 test('adapter rejects alternate scope carriers, denies unspecified operations, propagates signed SQL scope', async () => {
   const queries: { sql: string; values: unknown[] }[] = [];
-  const pool = { connect: async () => ({ query: async (sql: string, values: unknown[] = []) => {
+  const pool = { connect: async () => Object.assign(new EventEmitter(), { query: async (sql: string, values: unknown[] = []) => {
     queries.push({ sql, values }); return { rows: [] };
   }, release() {} }) } as unknown as pg.Pool;
   const api = createAlphaEngineApi(pool, { identity: config, valid: () => true });

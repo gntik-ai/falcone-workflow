@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import pg from 'pg';
 import { createEngineHttpHandler } from '../src/api/index.js';
 import { loadContractValidator } from '../src/alpha/validator.js';
+import { beginTaskInvoke } from '../src/tasks/index.js';
 import { transaction, type ConnectionSettings } from '../src/persistence/index.js';
 import { graphStateId } from '../src/graph/persistence.js';
 import { fireDueTimer } from '../src/graph/timers.js';
@@ -151,6 +152,9 @@ export async function mapContract(settings: ConnectionSettings, t: TestContext) 
         const retryPolicy = {maxAttempts:1,...(kind === 'lease' ? {} : {timeouts:{[kind]:'PT0.1S'}})};
         const run = await begin([map('each',{maxConcurrency:1,body:{...map().body,retryPolicy}})],[0,1]);
         const t = await claim();
+        // Lease failure concerns a begun call. An unstarted reservation now
+        // requeues without consuming this item's maxAttempts:1 budget.
+        if (kind === 'lease') assert.equal(await beginTaskInvoke(pool!,scope,t),true);
         if (kind === 'lease') await transaction(pool!,scope,async db => {
           await db.query("UPDATE node_occurrences SET state=jsonb_set(state,'{lease,until}',to_jsonb('2000-01-01T00:00:00Z'::text)) WHERE run_id=$1 AND id=$2",[run,JSON.stringify([run,t.operationId])]);
           await db.query("UPDATE timers SET due_at='2000-01-01' WHERE run_id=$1 AND payload->>'kind'='lease'",[run]);

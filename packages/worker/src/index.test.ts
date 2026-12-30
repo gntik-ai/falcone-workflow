@@ -171,3 +171,34 @@ test('resolver identity comes exclusively from the claimed record', async () => 
 test('enabled standalone host refuses an absent bootstrap module', async () => {
   await assert.rejects(main({ FW_ALPHA_FUNCTIONS_INVOKE: 'true' }), /Approved worker bootstrap module required/);
 });
+
+for (const outcome of ['complete', 'fail'] as const) test(`retries ${outcome} report without repeating invocation`, async () => {
+  let invokes = 0, reports = 0;
+  const server = createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    if (req.method === 'POST') {
+      invokes++;
+      res.end(JSON.stringify({ invocationId: 'act_test', resourceId: 'res_function', status: outcome === 'fail' ? 'failed' : 'completed' }));
+    } else res.end(JSON.stringify({ activationId: 'act_test', status: 'available', result: 42 }));
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { config } = options(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    config.dispatch[outcome] = async () => { if (++reports < 3) throw new Error('engine unavailable'); };
+    await executeTask(task(), config);
+    assert.equal(reports, 3);
+    assert.equal(invokes, 1);
+  } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
+for (const stop of ['lease', 'shutdown'] as const) test(`report retries stop at ${stop}`, async () => {
+  const { config } = options();
+  let reports = 0;
+  const controller = new AbortController();
+  config.dispatch.fail = async () => { reports++; if (stop === 'shutdown') controller.abort(); throw new Error('offline'); };
+  const claim = task();
+  claim.leaseUntil = new Date(Date.now() + 1500).toISOString();
+  await executeTask(claim, config, controller.signal);
+  assert.ok(reports >= 1);
+  if (stop === 'shutdown') assert.equal(reports, 1);
+});
