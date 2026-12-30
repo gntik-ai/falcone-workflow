@@ -177,6 +177,20 @@ permits **at-least-once effects**, including possible duplicate downstream actio
 Worker-reported `AMBIGUOUS_INVOKE` remains non-retryable. Existing policy-free
 lease recovery retains its original ambiguity marker contract.
 
+| Interruption | What the user sees | Durable guarantee |
+| --- | --- | --- |
+| Worker lost after claim, before the durable invoke marker | The step returns to the queue when its lease expires. | The same operation and execution attempt are retained, including with `maxAttempts: 1`; the old claim is fenced. If a startToClose or heartbeat timeout fires before lease expiry, its TASK_TIMEOUT path consumes the attempt or fails the step instead. |
+| Worker lost after the invoke marker, outcome unknown | A policy-backed step fails with `LEASE_EXPIRED` unless `retryAmbiguous:true` permits another attempt; policy-free invoke recovery reports `AMBIGUOUS_INVOKE`. | The outside effect is unknown. It is never silently repeated. Explicit ambiguous retry permits duplicate effects and uses a new operation key. |
+| Engine lost after a committed start or while waiting | The accepted run and its pending work remain available after restart. | Committed state, idempotent start receipts, timers and decisions remain in PostgreSQL; competing replicas serialize each transition. |
+| Engine lost during an approval, map, sub-flow or before a run deadline | After restart the decision can be submitted, remaining items and children continue, and the deadline still ends the run. | Persisted activations and child lineage survive; completed items and accepted decisions are not executed again. |
+| PostgreSQL backend terminated or TCP connections cut | In-flight database transactions fail; the engine reconnects and resumes polling without a process restart. | Uncommitted transactions roll back; committed state remains. A checked-out client disconnect is a transaction error, not a process crash. |
+| Engine or database unavailable during worker reporting | The worker reports the answer again until its lease ends or it shuts down, without invoking the outside call again. | After the reporting deadline the invoke marker remains durable; recovery applies the ambiguity policy. A completed outside call does not imply its result was committed. |
+
+Uncommitted transactions roll back; committed workflow state is not lost on a
+process restart. An external effect and its result commit are separate boundaries.
+An expired unstarted claim removes its claim-relative lease, heartbeat and
+start-to-close timers; its all-attempt schedule-to-close deadline is retained.
+
 The deployed engine discovers due workspaces every second through
 `due_graph_timer_scopes()`. Migration 007 grants only the runtime role access to
 this fixed, argument-free security-definer function. Its unprivileged migration

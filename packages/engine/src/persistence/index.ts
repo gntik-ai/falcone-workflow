@@ -10,14 +10,26 @@ export async function transaction<T>(pool: pg.Pool, scope: VerifiedScope | undef
   work: (client: pg.PoolClient) => Promise<T>, begin = 'BEGIN'): Promise<T> {
   if (!scope?.tenantId || !scope.workspaceId) throw new Error('Verified tenant/workspace scope is required');
   const client = await pool.connect();
+  // A backend can disappear between queries while work awaits the interpreter.
+  // pg emits an error on checked-out clients as well as rejecting active queries.
+  // Keep the transaction failure in its promise instead of crashing the host.
+  let connectionError: Error | undefined;
+  const disconnected = (error: Error) => { connectionError = error; };
+  client.on('error', disconnected);
   try {
     await client.query(begin);
     await client.query("SELECT set_config('fw.tenant', $1, true), set_config('fw.workspace', $2, true)", [scope.tenantId, scope.workspaceId]);
     const result = await work(client);
+    if (connectionError) throw connectionError;
     await client.query('COMMIT');
     return result;
-  } catch (error) { await client.query('ROLLBACK'); throw error; }
-  finally { client.release(); }
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch { /* Preserve the original transaction failure. */ }
+    throw error;
+  } finally {
+    client.release(connectionError);
+    client.off('error', disconnected);
+  }
 }
 /** Read-only transaction in which every query sees the same snapshot. It takes no row locks, so writers never wait for it. */
 export function readSnapshot<T>(pool: pg.Pool, scope: VerifiedScope, work: (client: pg.PoolClient) => Promise<T>): Promise<T> {

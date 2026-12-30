@@ -389,7 +389,7 @@ export async function runControlsContract(settings: ConnectionSettings, ownerSet
           const result = await client.query(text, values);
           if (!hook.fired && pattern.test(text)) { hook.fired = true; await commit(); }
           return result;
-        }, release: () => client.release() };
+        }, on: client.on.bind(client), off: client.off.bind(client), release: (error?: Error) => client.release(error) };
       } } as unknown as pg.Pool };
       return hook;
     };
@@ -486,7 +486,7 @@ export async function runControlsContract(settings: ConnectionSettings, ownerSet
     let plans: any[] = [];
     const explained = { async connect() {
       const client = await database.connect();
-      return { release: () => client.release(), async query(sql: string, values?: unknown[]) {
+      return { on: client.on.bind(client), off: client.off.bind(client), release: (error?: Error) => client.release(error), async query(sql: string, values?: unknown[]) {
         if (sql.startsWith('SELECT * FROM (')) plans = (await client.query('EXPLAIN (ANALYZE, FORMAT JSON) ' + sql, values)).rows[0]['QUERY PLAN'];
         return client.query(sql, values);
       } };
