@@ -113,6 +113,7 @@ select known types. Missing `taskTypes` preserves the functions-only claim.
 Hosted claims carry `type`, `nodeId`, `attempt` (starting at 1), `input`, lineage,
 credential/authority references and the existing lease identity, with no `target`.
 Claims choose the oldest persisted ready timestamp across eligible runs.
+A worker must POST `/worker/begin` and receive `accepted:true` before any outside effect; otherwise the effect can be repeated after a crash, even with `maxAttempts: 1`.
 POST `/worker/heartbeat` with `runId`, `operationId`, `attemptId` and
 `fencingToken` renews a live lease from the database clock and returns
 `{accepted:true, leaseUntil, cancelRequested:false}`. Lost, completed or foreign
