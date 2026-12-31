@@ -43,6 +43,8 @@ export class RestartHarness {
   holdBegin = false;
   holdBeginResponse = false;
   acceptedBegins: number[] = [];
+  holdAfterCompletions = Infinity;
+  completions = 0;
   cut = false;
   sockets = new Set<Socket>();
   servers: Server[] = [];
@@ -59,12 +61,13 @@ export class RestartHarness {
     socket.pipe(upstream); upstream.pipe(socket);
     socket.on('close', () => upstream.destroy()); upstream.on('close', () => socket.destroy());
   });
-  async init() {
+  async init(options: { restore?: (h: RestartHarness) => Promise<void>; workers?: boolean } = {}) {
     for (const key of ['PGHOST','PGPORT','PGUSER','PGPASSWORD','PGDATABASE']) assert.ok(process.env[key], `Missing ${key}; PostgreSQL restart tests cannot be skipped`);
     await this.admin.query(`CREATE ROLE ${this.owner} LOGIN PASSWORD '${this.password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
     await this.admin.query(`CREATE ROLE ${this.runtime} LOGIN PASSWORD '${this.password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
     await this.admin.query(`CREATE DATABASE ${this.database} OWNER ${this.owner}`);
     const base = { host: process.env.PGHOST!, port: Number(process.env.PGPORT), database: this.database, user: this.runtime, password: this.password, max: 2 };
+    if (options.restore) await options.restore(this);
     await migrate({ ...base, user: this.owner }, this.runtime);
     this.control = runtimePool({ ...base, user: process.env.PGUSER!, password: process.env.PGPASSWORD! });
     this.pool = runtimePool(base);
@@ -93,6 +96,7 @@ export class RestartHarness {
           const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(Buffer.from(chunk));
           if (req.url === '/worker/begin' && this.holdBegin) {
             await until('release begin gate', () => !this.holdBegin, 120_000);
+            if (res.destroyed) return;
           }
           const engine = this.ports[i] ? i : 1 - i;
           const port = this.ports[engine];
@@ -102,6 +106,7 @@ export class RestartHarness {
             headers: { authorization: String(req.headers.authorization), 'content-type': 'application/json' },
             ...(req.method === 'POST' ? { body: Buffer.concat(chunks).toString() } : {}), signal: AbortSignal.timeout(15_000) });
           const body = await response.text();
+          if (req.url === '/worker/complete' && response.ok && ++this.completions >= this.holdAfterCompletions) this.holdBegin = true;
           if (req.url === '/worker/claim' && response.ok) { const task = JSON.parse(body) as ClaimedTask | null; if (task) this.claims.push({ worker: i, engine, bothEnginesUp, task }); }
           if (req.url === '/worker/begin' && response.ok && JSON.parse(body).accepted === true) {
             this.acceptedBegins.push(i);
@@ -112,7 +117,8 @@ export class RestartHarness {
       });
       this.servers.push(proxy);
       const origin = `http://127.0.0.1:${await listen(proxy)}`;
-      await this.startWorker(i, origin);
+      this.origins[i] = origin;
+      if (options.workers !== false) await this.startWorker(i, origin);
     }
   }
   respond(res: ServerResponse) { res.end(JSON.stringify({ invocationId: 'act_test', resourceId: 'res_function', status: 'completed' })); }
