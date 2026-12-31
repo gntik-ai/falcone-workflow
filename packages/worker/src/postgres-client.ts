@@ -8,10 +8,11 @@ const exec = promisify(execFile);
 
 // Distribution packages do not always expose versioned PostgreSQL tools on PATH.
 // PG_BINDIR also supports sandbox-provided clients without changing global PATH.
-export async function postgresClient(program: 'pg_dump' | 'pg_restore'): Promise<string> {
+export async function postgresClient(program: 'pg_dump' | 'pg_restore', major?: number): Promise<string> {
   const candidates: string[] = [];
   if (process.env.PG_BINDIR) candidates.push(join(process.env.PG_BINDIR, program));
   else {
+    if (major !== undefined) candidates.push(join('/usr/lib/postgresql', String(major), 'bin', program));
     for (const directory of (process.env.PATH ?? '').split(':').filter(Boolean)) candidates.push(join(directory, program));
     try {
       const { stdout } = await exec('pg_config', ['--bindir'], { timeout: 5000 });
@@ -22,9 +23,20 @@ export async function postgresClient(program: 'pg_dump' | 'pg_restore'): Promise
       for (const version of versions) candidates.push(join('/usr/lib/postgresql', version, 'bin', program));
     } catch { /* Not a Debian-style installation. */ }
   }
-  for (const candidate of candidates) {
-    try { await access(candidate, constants.X_OK); return candidate; }
+  let fallback: string | undefined;
+  for (const candidate of new Set(candidates)) {
+    try {
+      await access(candidate, constants.X_OK);
+      if (major !== undefined) {
+        const { stdout } = await exec(candidate, ['--version'], { timeout: 5000 });
+        const version = Number(stdout.match(/(\d+)\./)?.[1]);
+        if (!Number.isFinite(version) || version < Math.max(16, major)) continue;
+        if (version !== major) { fallback ??= candidate; continue; }
+      }
+      return candidate;
+    }
     catch { /* Try the next installed location. */ }
   }
-  throw new Error(`${program} is missing; install PostgreSQL clients >=16 and put them on PATH or set PG_BINDIR to their bin directory (tests never skip)`);
+  if (fallback) return fallback;
+  throw new Error(`${program} is missing${major === undefined ? '' : ` for PostgreSQL major ${major} (requires a client >=${Math.max(16, major)})`}; install PostgreSQL clients >=16 and put them on PATH or set PG_BINDIR to their bin directory (tests never skip)`);
 }

@@ -3,13 +3,14 @@
 Back up the engine's dedicated PostgreSQL database, including every schema,
 policy, function, migration record and table. Use clients of major version at
 least 16. The pg_dump major must not be older than the source server; the
-pg_restore major must not be newer than the destination server. Using clients
-matching the respective server major is recommended (newer restore clients can
-emit settings unsupported by an older destination).
+pg_restore major must be at least the destination server major. Matching clients
+are preferred, but newer clients are supported as described below.
 
 The restore regression test requires both client executables. It checks `PATH`,
 `pg_config --bindir`, and versioned `/usr/lib/postgresql/*/bin` installations.
-For a custom installation, set `PG_BINDIR` to its bin directory. Missing clients
+It prefers the server major, then falls back to an installed client at least 16
+and no older than the server. For a custom installation, set `PG_BINDIR` to its
+bin directory (only that directory is searched). Missing compatible clients
 are a test failure, never a skipped restore check.
 
 Connect pg_dump as a superuser or a dedicated BYPASSRLS backup role with read
@@ -48,6 +49,15 @@ createdb --owner="$NEW_OWNER" "$RESTORED_DATABASE"
 pg_restore --exit-on-error --no-owner --no-acl --role="$NEW_OWNER" \
   --dbname="$RESTORED_DATABASE" engine.dump
 ```
+
+When using pg_restore 17 or newer with a PostgreSQL 16 destination, omit
+`--exit-on-error` and capture stderr and the exit status. These clients emit
+`SET transaction_timeout = 0;`, which PostgreSQL 16 does not recognize. Accept
+exit status 1 only if the sole error is `unrecognized configuration parameter
+"transaction_timeout"`, its command is exactly `SET transaction_timeout = 0;`,
+and the final warning reports exactly one ignored error. Any other error or
+exit status fails the restore. The regression test enforces this exact exception;
+matching clients still use `--exit-on-error`.
 
 `--no-owner --no-acl` retains role names in policies, so the placeholder must
 exist **before** pg_restore. If the old owner already exists, omit CREATE ROLE

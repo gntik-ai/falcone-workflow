@@ -13,11 +13,15 @@ import { postgresClient } from './postgres-client.js';
 const exec = promisify(execFile);
 const entry = import.meta.resolve('@falcone-workflow/engine');
 const { migrate } = await import(new URL('./persistence/migrate.js', entry).href) as typeof import('../../engine/dist/persistence/migrate.js');
-async function client(program: 'pg_dump' | 'pg_restore', args: string[], env = process.env) {
-  const executable = await postgresClient(program);
+async function runClient(program: 'pg_dump' | 'pg_restore', args: string[], major: number, env = process.env, allowTransactionTimeout = false) {
+  const executable = await postgresClient(program, major);
   try { return (await exec(executable, args, { env, timeout: 15_000, maxBuffer: 8 * 1024 * 1024 })).stdout; }
   catch (error) {
     const failure = error as Error & { code?: string | number; stderr?: string };
+    // Newer restore clients emit this setting even for archives from PG16.
+    // Accept exactly this single error; any other diagnostic still fails restore.
+    if (allowTransactionTimeout && failure.code === 1 &&
+      /^pg_restore: error: could not execute query: ERROR:  unrecognized configuration parameter "transaction_timeout"\nCommand was: SET transaction_timeout = 0;\n+pg_restore: warning: errors ignored on restore: 1$/.test((failure.stderr ?? '').trim())) return '';
     if (failure.code === 'ENOENT') throw new Error(`${program} is missing; install PostgreSQL clients >=16 (tests never skip)`);
     // Never expose connection settings or command arguments in diagnostics.
     const stderr = (failure.stderr ?? '').replace(/postgres(?:ql)?:\/\/[^\s]+/gi, '[redacted connection]')
@@ -38,19 +42,20 @@ async function rights(h: RestartHarness) {
 }
 
 test('RC1 restore: finished history, waiting work, ambiguity, isolation and inspection (a–h)', { timeout: 90_000 }, async () => {
-  const versions: Record<string, number> = {};
-  for (const program of ['pg_dump', 'pg_restore'] as const) {
-    const version = await client(program, ['--version']);
-    versions[program] = Number(version.match(/(\d+)\./)?.[1]);
-    assert.ok(versions[program]! >= 16, `${program} >=16 required; never skip`);
-  }
   const directory = await mkdtemp(join(tmpdir(), 'fw-restore-'));
   const source = new RestartHarness(); const copy = new RestartHarness();
   try {
     await source.init();
     const serverMajor = Math.floor(Number((await source.control.query('SHOW server_version_num')).rows[0].server_version_num) / 10000);
+    const client = (program: 'pg_dump' | 'pg_restore', args: string[]) => runClient(program, args, serverMajor);
+    const versions: Record<string, number> = {};
+    for (const program of ['pg_dump', 'pg_restore'] as const) {
+      const version = await client(program, ['--version']);
+      versions[program] = Number(version.match(/(\d+)\./)?.[1]);
+      assert.ok(versions[program]! >= 16, `${program} >=16 required; never skip`);
+    }
     assert.ok(versions.pg_dump! >= serverMajor, `pg_dump major must be >= source server major ${serverMajor}`);
-    assert.ok(versions.pg_restore! <= serverMajor, `pg_restore major must be <= destination server major ${serverMajor}; newer clients emit unsupported SQL`);
+    assert.ok(versions.pg_restore! >= serverMajor, 'pg_restore must not be older than the server');
     const finished = await source.start('finished', invoke()); await source.end(finished.run.runId);
     const failed = await source.start('failed', { apiVersion: 'v1.0', graph: { timeout: 'PT0S', nodes: [{ id: 'pause', type: 'wait', duration: 'P2D' }] } });
     await source.end(failed.run.runId, 'failed');
@@ -112,7 +117,7 @@ test('RC1 restore: finished history, waiting work, ambiguity, isolation and insp
       try {
         await source.admin.query(`CREATE ROLE ${source.owner} NOLOGIN`);
         try {
-          await client('pg_restore', ['--exit-on-error', '--no-owner', '--no-acl', '--role', h.owner, '--dbname', h.database, backup]);
+          await runClient('pg_restore', [...(versions.pg_restore! > serverMajor ? [] : ['--exit-on-error']), '--no-owner', '--no-acl', '--role', h.owner, '--dbname', h.database, backup], serverMajor, process.env, versions.pg_restore! > serverMajor);
           const restored = runtimePool({ max: 2, host: process.env.PGHOST!, port: Number(process.env.PGPORT), database: h.database, user: process.env.PGUSER!, password: process.env.PGPASSWORD! });
           try { await restored.query(`ALTER POLICY timer_discovery ON timers TO ${h.owner}`); }
           finally { await restored.end(); }
