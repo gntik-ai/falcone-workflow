@@ -1,3 +1,4 @@
+import { dropTestDatabase, observeTestPool } from '../persistence/test-cleanup.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -22,14 +23,14 @@ test('unstarted expired claims requeue without consuming execution attempts', { 
   const suffix = randomBytes(8).toString('hex');
   const database = `fw_test_${suffix}`, owner = `fw_m_${suffix}`, runtime = `fw_r_${suffix}`;
   const password = randomBytes(24).toString('hex');
-  const admin = new pg.Pool(settings);
+  const admin = observeTestPool(new pg.Pool(settings));
   let pool: pg.Pool | undefined;
   try {
     await admin.query(`CREATE ROLE ${owner} LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
     await admin.query(`CREATE ROLE ${runtime} LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
     await admin.query(`CREATE DATABASE ${database} OWNER ${owner}`);
     await migrate({ ...settings, database, user: owner, password }, runtime);
-    pool = new pg.Pool({ ...settings, database, user: runtime, password });
+    pool = observeTestPool(new pg.Pool({ ...settings, database, user: runtime, password }));
     const db = pool;
     const scope = { tenantId: 'lease-recovery', workspaceId: 'w', actorSubject: 'test' };
     const claim = async () => {
@@ -135,7 +136,7 @@ test('unstarted expired claims requeue without consuming execution attempts', { 
     });
   } finally {
     await pool?.end();
-    try { await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`); }
+    try { await dropTestDatabase(admin, database); }
     finally {
       try { await admin.query(`DROP ROLE IF EXISTS ${runtime}`); }
       finally { try { await admin.query(`DROP ROLE IF EXISTS ${owner}`); } finally { await admin.end(); } }

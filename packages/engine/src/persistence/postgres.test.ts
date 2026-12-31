@@ -1,3 +1,4 @@
+import { dropTestDatabase, observeTestPool } from './test-cleanup.js';
 import { startBeforeContract } from '../../test/start-before-contract.js';
 import { mapContract } from '../../test/map-contract.js';
 import { approvalContract } from '../../test/approval-contract.js';
@@ -42,7 +43,7 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       assert.equal(await migrate(settings,runtime),10);
       assert.equal(await migrate(settings,runtime),0);
       await assert.rejects(migrate({...settings,user:runtime},runtime),/must differ/);
-      pool = new pg.Pool({...settings,user:runtime});
+      pool = observeTestPool(new pg.Pool({...settings,user:runtime}));
       const permissions = await pool.query(`SELECT
         has_function_privilege($1,'public.due_graph_timer_scopes()','EXECUTE') AS runtime,
         has_function_privilege('pg_signal_backend','public.due_graph_timer_scopes()','EXECUTE') AS unrelated,
@@ -111,7 +112,7 @@ test('PostgreSQL migrations, RLS, roles, uniqueness and checked-revision transit
       await t.test('alpha claims, fencing and ambiguous recovery', () => claimsContract(pool!));
     } finally {
       await pool?.end();
-      await admin.query(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`);
+      await dropTestDatabase(admin, db);
       await admin.query(`DROP ROLE IF EXISTS ${runtime}`);
       await admin.query(`DROP ROLE IF EXISTS ${owner}`);
       await admin.end();
@@ -159,7 +160,7 @@ test('migration 008 upgrades a populated version 7 database once and keeps unkno
         assert.equal((await check.query("SELECT count(*)::int AS n FROM run_events WHERE run_id='r4' AND at IS NOT NULL")).rows[0].n, 1, 'new events get a database time');
       } finally { await check.end(); }
     } finally {
-      await admin.query(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`).catch(() => undefined);
+      await dropTestDatabase(admin, db).catch(() => undefined);
       await admin.query(`DROP ROLE IF EXISTS ${owner}`).catch(() => undefined);
       await admin.query(`DROP ROLE IF EXISTS ${runtime}`).catch(() => undefined);
       await admin.end();

@@ -1,3 +1,4 @@
+import { dropTestDatabase } from '../persistence/test-cleanup.js';
 import { test } from 'node:test';
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
@@ -22,7 +23,7 @@ test('RC1 PostgreSQL run timeout and once-only failure handler', async t => {
       await migrate(testSettings,runtime);
       await runLifecycleContract({...testSettings,user:runtime},t);
     } finally {
-      await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+      await dropTestDatabase(admin, database);
       await admin.query(`DROP ROLE IF EXISTS ${runtime}`);
       await admin.query(`DROP ROLE IF EXISTS ${owner}`);
       await admin.end();

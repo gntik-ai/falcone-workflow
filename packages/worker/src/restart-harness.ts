@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { runtimePool, transaction, type ClaimedTask } from '@falcone-workflow/engine';
 import { token, type Installation } from './restart-process.js';
 const entry = import.meta.resolve('@falcone-workflow/engine');
+const { dropTestDatabase, observeTestPool } = await import(new URL('./persistence/test-cleanup.js', entry).href) as typeof import('../../engine/dist/persistence/test-cleanup.js');
 const { migrate } = await import(new URL('./persistence/migrate.js', entry).href) as typeof import('../../engine/dist/persistence/migrate.js');
 export async function until<T>(label: string, probe: () => Promise<T> | T, timeout = 20_000): Promise<Exclude<T, false | null | undefined>> {
   const end = Date.now() + timeout;
@@ -49,7 +50,7 @@ export class RestartHarness {
   private observePool(pool: ReturnType<typeof runtimePool>) {
     // Backend termination can reach an idle client after its query has returned.
     // pg removes that client; retain the diagnostic without an unhandled event.
-    pool.on('error', error => this.logs.push(`${error.stack ?? String(error)}\n`));
+    observeTestPool(pool, error => this.logs.push(`${error.stack ?? String(error)}\n`));
   }
   forwarder = tcpServer(socket => {
     if (this.cut) { socket.destroy(); return; }
@@ -156,7 +157,7 @@ export class RestartHarness {
     await Promise.all(this.servers.map(async s => { s.closeAllConnections(); await new Promise<void>(resolve => s.close(() => resolve())); }));
     await new Promise<void>(resolve => this.forwarder.close(() => resolve()));
     await this.pool?.end(); await this.control?.end();
-    try { await this.admin.query(`DROP DATABASE IF EXISTS ${this.database} WITH (FORCE)`); }
+    try { await dropTestDatabase(this.admin, this.database); }
     finally { try { await this.admin.query(`DROP ROLE IF EXISTS ${this.runtime}`); } finally { try { await this.admin.query(`DROP ROLE IF EXISTS ${this.owner}`); } finally { await this.admin.end(); } } }
   }
 }
