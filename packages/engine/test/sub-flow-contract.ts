@@ -1,3 +1,4 @@
+import { observeTestPool } from '../src/persistence/test-cleanup.js';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import type { TestContext } from 'node:test';
@@ -22,7 +23,7 @@ export async function subFlowContract(settings: ConnectionSettings, t: TestConte
   const sibling = { ...scope, workspaceId: 'other' };
   const connectionsClosed: Promise<void>[] = [];
   const openPool = () => {
-    const pool = new pg.Pool({ ...settings, max: 4 });
+    const pool = observeTestPool(new pg.Pool({ ...settings, max: 4 }));
     pool.on('connect', client => {
       connectionsClosed.push(new Promise<void>(resolve => client.once('end', resolve)));
     });

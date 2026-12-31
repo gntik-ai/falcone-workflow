@@ -50,6 +50,18 @@ for (const mode of ['terminate-backends', 'tcp-cut'] as const) test(`RC1 case 6:
   });
 });
 
+test('RC1 case 6: disconnected idle client is observed and the pool recovers', { timeout: 30_000 }, async () => {
+  await withRestartHarness(async h => {
+    const pid = (await h.pool.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    const disconnected = once(h.pool, 'error');
+    await h.control.query('SELECT pg_terminate_backend($1)', [pid]);
+    const [error] = await disconnected;
+    assert.equal(error.code, '57P01');
+    assert.ok(h.logs.some(log => log.includes(error.stack)));
+    assert.equal((await h.pool.query('SELECT 1 AS n')).rows[0].n, 1);
+  });
+});
+
 // Hold a checked-out client between queries, the window that used to emit an
 // unhandled pg Client error and kill the entire engine process.
 test('RC1 case 6: disconnected checked-out transaction rejects and the pool recovers', { timeout: 30_000 }, async () => {

@@ -1,3 +1,4 @@
+import { observeTestPool } from '../src/persistence/test-cleanup.js';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { fork } from 'node:child_process';
@@ -19,7 +20,7 @@ import { loadContractValidator } from '../src/alpha/validator.js';
 /** Runs inside the PostgreSQL harness against its migrated, unprivileged runtime role. */
 export async function runLifecycleContract(settings: ConnectionSettings, t: TestContext) {
   const scope = {tenantId:'run-lifecycle',workspaceId:'w',actorSubject:'operator'};
-  const pool = new pg.Pool({...settings,max:2});
+  const pool = observeTestPool(new pg.Pool({...settings,max:2}));
   const valid = await loadContractValidator(resolve('../engine-api/contracts'));
   const api = createEngineApi(pool,{valid,async authenticate() {return scope;}});
   const readApi = async (id: string) => {

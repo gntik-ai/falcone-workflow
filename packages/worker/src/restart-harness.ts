@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { runtimePool, transaction, type ClaimedTask } from '@falcone-workflow/engine';
 import { token, type Installation } from './restart-process.js';
 const entry = import.meta.resolve('@falcone-workflow/engine');
+const { dropTestDatabase, observeTestPool } = await import(new URL('./persistence/test-cleanup.js', entry).href) as typeof import('../../engine/dist/persistence/test-cleanup.js');
 const { migrate } = await import(new URL('./persistence/migrate.js', entry).href) as typeof import('../../engine/dist/persistence/migrate.js');
 export async function until<T>(label: string, probe: () => Promise<T> | T, timeout = 20_000): Promise<Exclude<T, false | null | undefined>> {
   const end = Date.now() + timeout;
@@ -33,16 +34,24 @@ export class RestartHarness {
   ports: (number | undefined)[] = [];
   children: ChildProcess[] = [];
   logs: string[] = [];
-  claims: { worker: number; task: ClaimedTask }[] = [];
+  claims: { worker: number; engine: number; bothEnginesUp: boolean; task: ClaimedTask }[] = [];
   calls = new Map<string, number>();
   inputs: Record<string, unknown>[] = [];
   pending: ServerResponse[] = [];
   holdCalls = false;
   callDelayMs = 0;
   holdBegin = false;
+  holdBeginResponse = false;
+  acceptedBegins: number[] = [];
   cut = false;
   sockets = new Set<Socket>();
   servers: Server[] = [];
+  constructor() { this.observePool(this.admin); }
+  private observePool(pool: ReturnType<typeof runtimePool>) {
+    // Backend termination can reach an idle client after its query has returned.
+    // pg removes that client; retain the diagnostic without an unhandled event.
+    observeTestPool(pool, error => this.logs.push(`${error.stack ?? String(error)}\n`));
+  }
   forwarder = tcpServer(socket => {
     if (this.cut) { socket.destroy(); return; }
     const upstream = connect(Number(process.env.PGPORT), process.env.PGHOST!);
@@ -59,6 +68,8 @@ export class RestartHarness {
     await migrate({ ...base, user: this.owner }, this.runtime);
     this.control = runtimePool({ ...base, user: process.env.PGUSER!, password: process.env.PGPASSWORD! });
     this.pool = runtimePool(base);
+    this.observePool(this.control);
+    this.observePool(this.pool);
     const port = await listen(this.forwarder);
     const keys = generateKeyPairSync('ed25519');
     const falcone = createServer(async (req, res) => {
@@ -83,13 +94,19 @@ export class RestartHarness {
           if (req.url === '/worker/begin' && this.holdBegin) {
             await until('release begin gate', () => !this.holdBegin, 120_000);
           }
-          const port = this.ports.find(Boolean);
+          const engine = this.ports[i] ? i : 1 - i;
+          const port = this.ports[engine];
+          const bothEnginesUp = this.ports.every(Boolean);
           if (!port) { res.writeHead(503).end(); return; }
           const response = await fetch(`http://127.0.0.1:${port}${req.url}`, { method: req.method!,
             headers: { authorization: String(req.headers.authorization), 'content-type': 'application/json' },
             ...(req.method === 'POST' ? { body: Buffer.concat(chunks).toString() } : {}), signal: AbortSignal.timeout(15_000) });
           const body = await response.text();
-          if (req.url === '/worker/claim' && response.ok) { const task = JSON.parse(body) as ClaimedTask | null; if (task) this.claims.push({ worker: i, task }); }
+          if (req.url === '/worker/claim' && response.ok) { const task = JSON.parse(body) as ClaimedTask | null; if (task) this.claims.push({ worker: i, engine, bothEnginesUp, task }); }
+          if (req.url === '/worker/begin' && response.ok && JSON.parse(body).accepted === true) {
+            this.acceptedBegins.push(i);
+            await until('release accepted begin response', () => !this.holdBeginResponse, 120_000);
+          }
           res.writeHead(response.status, { 'content-type': 'application/json' }).end(body);
         } catch { res.writeHead(503).end(); }
       });
@@ -99,7 +116,7 @@ export class RestartHarness {
     }
   }
   respond(res: ServerResponse) { res.end(JSON.stringify({ invocationId: 'act_test', resourceId: 'res_function', status: 'completed' })); }
-  release() { this.holdCalls = false; this.holdBegin = false; for (const res of this.pending.splice(0)) this.respond(res); }
+  release() { this.holdCalls = false; this.holdBegin = false; this.holdBeginResponse = false; for (const res of this.pending.splice(0)) this.respond(res); }
   origins: string[] = [];
   async spawn(c: Installation) {
     const child = fork(new URL('./restart-process.js', import.meta.url), [], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
@@ -140,7 +157,7 @@ export class RestartHarness {
     await Promise.all(this.servers.map(async s => { s.closeAllConnections(); await new Promise<void>(resolve => s.close(() => resolve())); }));
     await new Promise<void>(resolve => this.forwarder.close(() => resolve()));
     await this.pool?.end(); await this.control?.end();
-    try { await this.admin.query(`DROP DATABASE IF EXISTS ${this.database} WITH (FORCE)`); }
+    try { await dropTestDatabase(this.admin, this.database); }
     finally { try { await this.admin.query(`DROP ROLE IF EXISTS ${this.runtime}`); } finally { try { await this.admin.query(`DROP ROLE IF EXISTS ${this.owner}`); } finally { await this.admin.end(); } } }
   }
 }

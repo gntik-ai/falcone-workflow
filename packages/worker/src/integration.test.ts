@@ -11,6 +11,7 @@ import { executeTask, httpDispatch, createAlphaWorkerBootstrap, startAlphaWorker
 // from the package entry so emitted test paths do not depend on the source tree.
 const engineEntry = import.meta.resolve('@falcone-workflow/engine');
 const { withNamespace, clusterApi } = await import(new URL('./persistence/harness.js', engineEntry).href) as typeof import('../../engine/dist/persistence/harness.js');
+const { dropTestDatabase, observeTestPool } = await import(new URL('./persistence/test-cleanup.js', engineEntry).href) as typeof import('../../engine/dist/persistence/test-cleanup.js');
 const { migrate } = await import(new URL('./persistence/migrate.js', engineEntry).href) as typeof import('../../engine/dist/persistence/migrate.js');
 const listen = async (server: Server) => {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -25,7 +26,7 @@ test('two-node PostgreSQL run invokes Falcone with host-minted assertions and ma
     const suffix = randomBytes(8).toString('hex');
     const database = `fw_test_${suffix}`, owner = `fw_m_${suffix}`, runtime = `fw_r_${suffix}`;
     const password = randomBytes(24).toString('hex');
-    const admin = runtimePool(settings);
+    const admin = observeTestPool(runtimePool(settings));
     let pool: ReturnType<typeof runtimePool> | undefined;
     const servers: Server[] = [];
     try {
@@ -33,7 +34,7 @@ test('two-node PostgreSQL run invokes Falcone with host-minted assertions and ma
       await admin.query(`CREATE ROLE ${runtime} LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
       await admin.query(`CREATE DATABASE ${database} OWNER ${owner}`);
       await migrate({ ...settings, database, user: owner, password }, runtime);
-      pool = runtimePool({ ...settings, database, user: runtime, password });
+      pool = observeTestPool(runtimePool({ ...settings, database, user: runtime, password }));
       const scope = { tenantId: 'worker-contract', workspaceId: 'workspace' };
       const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
       const payload = Buffer.from(JSON.stringify({ alg: 'RS256' })).toString('base64url') + '.' + Buffer.from(JSON.stringify({ ...scope, exp: Math.floor(Date.now() / 1000) + 60 })).toString('base64url');
@@ -163,7 +164,7 @@ test('two-node PostgreSQL run invokes Falcone with host-minted assertions and ma
       assert.equal(logs.join('').includes(credential), false);
       for (const material of [signingPem, signingPem.split('\n')[1]!]) assert.equal(logs.join('').includes(material), false);
       // Scan every persisted application row as the database owner; do not print it.
-      const ownerPool = runtimePool({ ...settings, database, user: owner, password });
+      const ownerPool = observeTestPool(runtimePool({ ...settings, database, user: owner, password }));
       try {
         const tables = await ownerPool.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname='public'");
         for (const { tablename } of tables.rows) {
@@ -176,7 +177,7 @@ test('two-node PostgreSQL run invokes Falcone with host-minted assertions and ma
     } finally {
       await Promise.allSettled(servers.map(close));
       await pool?.end();
-      await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+      await dropTestDatabase(admin, database);
       await admin.query(`DROP ROLE IF EXISTS ${runtime}`);
       await admin.query(`DROP ROLE IF EXISTS ${owner}`);
       await admin.end();
