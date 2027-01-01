@@ -4,9 +4,11 @@ import { pathToFileURL } from 'node:url';
 // This adapter uses the pinned package's parser and visitor, including all its macros.
 const require = createRequire(import.meta.url);
 const base = new URL('./', pathToFileURL(require.resolve('cel-js')));
-const { parse: celParse } = await import(new URL('lib.js', base).href);
-const { CELLexer } = await import(new URL('tokens.js', base).href);
+const { CelParser } = await import(new URL('parser.js', base).href);
+const { CELLexer, Identifier, True, False, Null, ReservedIdentifiers } = await import(new URL('tokens.js', base).href);
 const { CelVisitor } = await import(new URL('visitor.js', base).href);
+const parser = new CelParser();
+const wordPrefixes = new Set([True, False, Null, ReservedIdentifiers]);
 const { getResult, getUnaryResult } = await import(new URL('helper.js', base).href);
 // Keep the literal's CEL numeric type through lists, maps and conditional expressions.
 // The upstream visitor erases 7.0 to an integer and rejects nonintegral division.
@@ -71,8 +73,33 @@ class NumericVisitor extends CelVisitor {
   indexExpression(ctx: any): unknown { return scalar(this.visit(ctx.expr)); }
 }
 export function parse(source: string): { isSuccess: boolean; cst?: unknown } {
-  if (CELLexer.tokenize(source).errors.length) return { isSuccess: false };
-  return celParse(source);
+  const lexed = CELLexer.tokenize(source);
+  if (lexed.errors.length) return { isSuccess: false };
+  // Repair only keyword prefixes at token boundaries. Strings and skipped comments
+  // never enter this path; exact keywords retain their original token and meaning.
+  // Keep the upstream token identities for its parser, without mutating its lexer,
+  // token definitions or shared parser instance.
+  const tokens = [];
+  let end = -1;
+  for (const token of lexed.tokens) {
+    if (token.startOffset < end) {
+      // Reject a token straddling the repaired word; never discard its suffix.
+      if (token.endOffset >= end) return { isSuccess: false };
+      continue;
+    }
+    const word = wordPrefixes.has(token.tokenType)
+      ? /^[a-zA-Z_][a-zA-Z0-9_]*/.exec(source.slice(token.startOffset))?.[0]
+      : undefined;
+    if (word && word.length > token.image.length) {
+      end = token.startOffset + word.length;
+      tokens.push({ ...token, image: word, endOffset: end - 1,
+        endColumn: token.startColumn + word.length - 1,
+        tokenType: Identifier, tokenTypeIdx: Identifier.tokenTypeIdx });
+    } else tokens.push(token);
+  }
+  parser.input = tokens;
+  const cst = parser.expr();
+  return parser.errors.length ? { isSuccess: false } : { isSuccess: true, cst };
 }
 export function evaluate(source: string, context: Record<string, unknown>, cache?: WeakMap<object, unknown>): unknown {
   const parsed = parse(source);
