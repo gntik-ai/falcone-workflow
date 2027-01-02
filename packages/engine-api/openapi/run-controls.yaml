@@ -108,7 +108,7 @@
     "/runs/{runId}/events": {
       "get": {
         "operationId": "getRunEvents",
-        "description": "Ordered history of the run after sequence `after`. Sequences are contiguous per run. `at` is the database time of the event; events written before this beta have none. Kinds are the closed list in RunEvent.kind (`unknown` stands for a stored event this contract does not describe). Node input and output are left out unless include=data; with include=data each is cut at 16 KiB (a prefix of its JSON text) and the event carries truncated:true. `terminal` is true only when the run has ended and no event follows nextAfter. wait=S (at most 20 seconds) holds the answer until there is something new or the run ends, without holding a database connection meanwhile; when the engine stops the read answers at once with what exists, and the caller resumes from nextAfter.",
+        "description": "Ordered history of the run after sequence `after`. Sequences are contiguous per run. `at` is the database time of the event; events written before this beta have none. Kinds are the closed list in RunEvent.kind (`unknown` stands for a stored event this contract does not describe). Node input and output are left out unless include=data; with include=data each is cut at 16 KiB (a prefix of its JSON text) and the event carries truncated:true. `terminal` is true only when the run has ended and no event follows nextAfter. wait=S (at most 20 seconds) holds the answer until there is something new or the run ends, without holding a database connection meanwhile; when the engine stops the read answers at once with what exists, and the caller resumes from nextAfter. Notice outcomes are notice.sent or notice.failed, with nodeId, noticeKind, number, and a sanitized failure code. They contain no notice input or worker result.",
         "parameters": [
           {
             "name": "runId",
@@ -196,7 +196,7 @@
     "/runs/{runId}/nodes": {
       "get": {
         "operationId": "getRunNodes",
-        "description": "Per node of the pinned plan: status (pending, ready, running, waiting, done, failed, skipped, cancelled), attempt, and start and end database times. Nodes never reached are pending while the run is live, skipped when it finished without them, and cancelled when it was cancelled. Approval decisions include who and when; comments appear only with include=data.",
+        "description": "Per node of the pinned plan: status (pending, ready, running, waiting, done, failed, skipped, cancelled), attempt, and start and end database times. Nodes never reached are pending while the run is live, skipped when it finished without them, and cancelled when it was cancelled. Approval decisions include who and when; comments appear only with include=data. Form values also require include=data. Approvals with notices add remindersSent (0\u201310) and nextReminderAt while another reminder is scheduled. Notice tasks are not nodes.",
         "parameters": [
           {
             "name": "runId",
@@ -491,6 +491,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Invalid form answers; field and reason only, never the submitted value. The approval keeps waiting.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidValues"
+                }
+              }
+            }
           }
         }
       }
@@ -737,7 +747,9 @@
               "task.completed",
               "unknown",
               "node.waiting",
-              "node.decided"
+              "node.decided",
+              "notice.sent",
+              "notice.failed"
             ]
           },
           "nodeId": {
@@ -753,6 +765,21 @@
             "enum": [
               true
             ]
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "noticeKind": {
+            "type": "string",
+            "enum": [
+              "requested",
+              "reminder"
+            ]
+          },
+          "code": {
+            "type": "string"
           }
         }
       },
@@ -829,6 +856,16 @@
             "items": {
               "$ref": "#/components/schemas/ChildRunLink"
             }
+          },
+          "remindersSent": {
+            "description": "Number of reminder occurrences issued, including pending, failed and dropped notices; not a delivery count. Retries do not increase this count. Requested notices are excluded.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "nextReminderAt": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -929,6 +966,10 @@
           "decidedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {}
           }
         }
       },
@@ -957,6 +998,11 @@
           "decidedBy": {
             "type": "string",
             "minLength": 1
+          },
+          "values": {
+            "description": "Optional form answers, validated against the waiting approval. At most 64 KiB; invalid answers return 422.",
+            "type": "object",
+            "additionalProperties": {}
           }
         }
       },
@@ -1039,6 +1085,39 @@
           "index": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "InvalidValues": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason",
+          "field",
+          "detail"
+        ],
+        "properties": {
+          "reason": {
+            "enum": [
+              "invalid_values"
+            ]
+          },
+          "field": {
+            "type": "string"
+          },
+          "detail": {
+            "enum": [
+              "required",
+              "unknown_field",
+              "invalid_type",
+              "invalid_date",
+              "invalid_choice",
+              "too_long",
+              "invalid_text",
+              "too_large",
+              "expected_object",
+              "no_form"
+            ]
           }
         }
       }

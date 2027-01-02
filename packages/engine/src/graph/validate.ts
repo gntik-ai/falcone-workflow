@@ -1,3 +1,5 @@
+import { invalidApprovalNotices } from './approval-notices.js';
+import { invalidApprovalForm } from './approval-form.js';
 import { duration, MAX_DURATION_MS } from './duration.js';
 import { validateRetryPolicy } from './retry.js';
 import { checkExpression, checkTemplates } from './expressions.js';
@@ -49,7 +51,13 @@ export function validateGraph(raw: unknown): Graph {
         try { checkExpression(node.collection.startsWith('${') ? node.collection.slice(2, -1) : node.collection); validateGraph({ nodes: [node.body] }); } catch { fail(node.id); }
         break;
       case 'approval':
-        if (!only(node, [...shared, 'next', 'timeout', 'onTimeout', 'onError']) || !chain(node) || (node.onTimeout !== undefined && !['fail','reject'].includes(node.onTimeout))) fail(node.id);
+        if (Object.hasOwn(node, 'notices')) {
+          const notices = (node as unknown as Record<string, unknown>).notices;
+          const path = invalidApprovalNotices(notices, node.timeout);
+          if (path) fail(`${node.id}.${path}`);
+        }
+        if (node.form !== undefined) { const path = invalidApprovalForm(node.form); if (path) fail(`${node.id}.${path}`); }
+        if (!only(node, [...shared, 'next', 'timeout', 'onTimeout', 'onError', 'form', 'notices']) || !chain(node) || (node.onTimeout !== undefined && !['fail','reject'].includes(node.onTimeout))) fail(node.id);
         try { if (node.timeout !== undefined) duration(node.timeout); } catch { fail(node.id); }
         break;
       case 'wait':

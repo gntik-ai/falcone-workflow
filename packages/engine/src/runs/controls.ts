@@ -8,7 +8,7 @@ import { createRun, type PinnedPlan, type RunView, type StartRunRequest } from '
 import type { Occurrence } from './completion.js';
 
 /** Closed list of event kinds returned by the events route. Anything else is reported as `unknown`. */
-export const EVENT_KINDS = ['node.waiting', 'node.decided', 'run.started', 'run.cancelled', 'node.started', 'node.ended', 'task.scheduled', 'task.failed', 'task.retry_scheduled', 'task.completed', 'unknown'] as const;
+export const EVENT_KINDS = ['notice.sent', 'notice.failed', 'node.waiting', 'node.decided', 'run.started', 'run.cancelled', 'node.started', 'node.ended', 'task.scheduled', 'task.failed', 'task.retry_scheduled', 'task.completed', 'unknown'] as const;
 export type EventKind = typeof EVENT_KINDS[number];
 export const NODE_STATUSES = ['pending', 'ready', 'running', 'waiting', 'done', 'failed', 'skipped', 'cancelled'] as const;
 export type NodeStatus = typeof NODE_STATUSES[number];
@@ -188,7 +188,7 @@ export async function listRuns(pool: pg.Pool, scope: VerifiedScope, query: { sta
 
 export interface ChildLink { runId: string; index?: number }
 export interface ParentLink { runId: string; nodeId: string; index?: number }
-export interface NodeView { children?: ChildLink[]; nodeId: string; status: NodeStatus; attempt?: number; startedAt?: string; endedAt?: string; decision?: unknown; output?: unknown }
+export interface NodeView { remindersSent?: number; nextReminderAt?: string; children?: ChildLink[]; nodeId: string; status: NodeStatus; attempt?: number; startedAt?: string; endedAt?: string; decision?: unknown; output?: unknown }
 export async function getRunNodes(pool: pg.Pool, scope: VerifiedScope, runId: string, query: Record<string,string> = {}): Promise<
   { status: 200; body: { runId: string; parent?: ParentLink; nodes: NodeView[] } } | NotFound | BadRequest> {
   if (query.include !== undefined && query.include !== 'data') return badRequest;
@@ -235,8 +235,8 @@ export async function getRunNodes(pool: pg.Pool, scope: VerifiedScope, runId: st
         else if (activation.phase === 'task') status = leased.has(node.id) ? 'running' : 'ready';
         else status = 'running';
         const decision = node.type === 'approval' && activation?.done && !activation.aborted && activation.error === undefined && activation.output ? {...activation.output as Record<string,unknown>} : undefined;
-        if (decision && query.include !== 'data') delete decision.comment;
-        return { nodeId: node.id, status, ...(children.has(node.id) ? { children: children.get(node.id)! } : {}), ...(decision ? {decision} : {}), ...(activation?.attempt !== undefined ? { attempt: activation.attempt } : {}), ...(query.include === 'data' && node.id === plan.graph.onFailure?.id && activation?.output !== undefined ? {output:activation.output} : {}), ...times.get(node.id) };
+        if (decision && query.include !== 'data') { delete decision.comment; delete decision.values; }
+        return { nodeId: node.id, status, ...(children.has(node.id) ? { children: children.get(node.id)! } : {}), ...(decision ? {decision} : {}), ...(activation?.notices ? {remindersSent:activation.notices.remindersSent,...(!activation.done && !finished && !activation.notices.closed && activation.notices.nextReminderAt !== undefined ? {nextReminderAt:new Date(activation.notices.nextReminderAt).toISOString()} : {})} : {}), ...(activation?.attempt !== undefined ? { attempt: activation.attempt } : {}), ...(query.include === 'data' && node.id === plan.graph.onFailure?.id && activation?.output !== undefined ? {output:activation.output} : {}), ...times.get(node.id) };
       }) } };
     }
     // Alpha sequence: operation ids are the nodes.
