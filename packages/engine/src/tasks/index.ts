@@ -1,3 +1,6 @@
+import { afterMetricCommit } from '../metrics/commit.js';
+import { engineMetrics, metricTaskType } from '../metrics/registry.js';
+import { ENGINE_METRICS } from '../metrics/catalogue.js';
 import { deadlineExpired } from '../graph/timers.js';
 import { duration } from '../graph/duration.js';
 import { TASK_LEASE_MS, type TaskType } from '../graph/types.js';
@@ -67,6 +70,7 @@ export async function claimTask(pool: pg.Pool, scope: VerifiedScope, options: Cl
     const lease = (await client.query<{ token: string; until: string }>(`UPDATE tasks SET lease_generation=lease_generation+1
       WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4
       RETURNING lease_generation::text AS token, (clock_timestamp()+$5*interval '1 millisecond')::text AS until`, [...key, TASK_LEASE_MS[row.state.type!]])).rows[0]!;
+    if (row.state.lease) afterMetricCommit(client, () => engineMetrics.add(ENGINE_METRICS.leaseExpiry, { task_type: metricTaskType(row.state.type) }));
     const attemptId = randomUUID();
     await client.query('INSERT INTO attempts (tenant_id,workspace_id,id,task_id,lease_generation) VALUES ($1,$2,$3,$4,$5)',
       [scope.tenantId, scope.workspaceId, attemptId, key[3], lease.token]);
@@ -91,7 +95,7 @@ export async function claimTask(pool: pg.Pool, scope: VerifiedScope, options: Cl
       ...(row.state.retryPolicy ? { attempt: row.state.attempt ?? 1, nodeId: row.state.graphNodeId } : {}),
       ...(credential ? { credential: { name: credential.name, key: credential.key } } : {}), ambiguous,
       ...(authority ? { authorityReference: authority.reference } : {}) };
-  });
+  }, 'BEGIN', 'dispatch');
 }
 
 /** Durable send marker: reclaiming after a crash must not blindly repeat an unknown effect. */
@@ -111,7 +115,7 @@ export async function beginTaskInvoke(pool: pg.Pool, scope: VerifiedScope, claim
         WHERE a.tenant_id=$1 AND a.workspace_id=$2 AND a.task_id=$4 AND a.id=$6
         AND a.lease_generation=t.lease_generation AND a.lease_generation::text=$5)`, [...key, JSON.stringify([claim.runId, claim.operationId]), claim.fencingToken, claim.attemptId]);
     return result.rowCount === 1;
-  });
+  }, 'BEGIN', 'lease');
 }
 
 /** Renewal serializes with completion and reclaim and requires the current attempt. */
@@ -152,5 +156,5 @@ export async function heartbeatTask(pool: pg.Pool, scope: VerifiedScope, claim: 
         [...key,claim.operationId,duration(row.state.retryPolicy.timeouts.heartbeat),claim.fencingToken]);
     }
     return { accepted: true, leaseUntil: new Date(renewed.until).toISOString(), cancelRequested: false };
-  });
+  }, 'BEGIN', 'lease');
 }

@@ -1,3 +1,4 @@
+import { engineMetrics } from '../metrics/registry.js';
 export { decideNode } from './decision.js';
 import { prepareGraphWorker, type GraphWorker } from '../graph/host.js';
 import { runInput } from '../graph/validate.js';
@@ -36,7 +37,19 @@ export type StartResult = { status: 200 | 201; body: { runId: string; acceptance
   | { status: 422; body: { reason: 'unknown_plan' | 'unsupported_version' | 'invalid_input' | 'start_expired'; field?: string } };
 
 export async function startRun(pool: pg.Pool, scope: VerifiedScope, input: StartRunRequest): Promise<StartResult> {
-  return createRun(pool, scope, input);
+  const started = performance.now();
+  const observe = (outcome: 'success' | 'failure') => {
+    try { engineMetrics.observeStart(outcome, (performance.now() - started) / 1000); }
+    catch { /* An observation cannot change a start acknowledgement. */ }
+  };
+  try {
+    const result = await createRun(pool, scope, input);
+    observe(result.status < 300 ? 'success' : 'failure');
+    return result;
+  } catch (error) {
+    observe('failure');
+    throw error;
+  }
 }
 
 /** Engine-only lineage of a sub-flow child; never built from request or workflow data. */
@@ -140,7 +153,7 @@ export async function createRun(pool: pg.Pool, scope: VerifiedScope, input: Star
     } });
     return { status: 201, body: { runId, acceptance: 'accepted' } };
   })();
-  return await (inside ? run(inside) : transaction(pool, scope, run));
+  return await (inside ? run(inside) : transaction(pool, scope, run, 'BEGIN', 'start'));
   } finally { if (!child) await worker?.close(); }
 }
 

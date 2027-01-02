@@ -41,7 +41,7 @@ export function graphTasks(result: GraphResult) {
 }
 
 export function graphTimers(result: GraphResult) {
-  return result.commands.flatMap(command => command.kind === 'timer' ? [{ id: command.id, dueAt: new Date(command.dueAt), payload: command.payload }] : []);
+  return result.commands.flatMap(command => command.kind === 'timer' ? [{ id: command.id, dueAt: new Date(command.dueAt), payload: command.payload, metricsTaskType: result.state.activations[command.payload.nodeId]?.task?.taskType }] : []);
 }
 /** The only clock used by graph transitions in production. */
 export async function databaseNow(client: pg.PoolClient): Promise<number> {

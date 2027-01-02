@@ -6,8 +6,8 @@ export const METRIC_LABEL_VALUES = {
   process_role: ['engine', 'scheduler', 'timer', 'worker', 'outbox'],
   operation: ['start', 'transition', 'dispatch', 'publish', 'lease'],
   outcome: ['success', 'failure', 'timeout'],
-  wait_kind: ['timer', 'signal', 'approval', 'activity'],
-  task_type: ['interpreter', 'connector', 'serverless'],
+  wait_kind: ['timer', 'signal', 'approval', 'activity', 'retry', 'sub-flow'],
+  task_type: ['interpreter', 'connector', 'serverless', 'other'],
   trigger_kind: ['webhook', 'platform_event'],
 } as const;
 
@@ -26,7 +26,7 @@ const metric = (suffix: string, type: MetricDefinition['type'], unit: string, he
 
 export const ENGINE_METRICS = {
   startLatency: metric('start_acknowledgement_seconds', 'histogram', 'seconds', 'Time until a durable start acknowledgement.', [label('outcome')]),
-  starts: metric('starts_total', 'counter', 'starts', 'Workflow starts.', [label('outcome')]),
+  starts: metric('starts_total', 'counter', 'starts', 'New workflow runs durably committed, including child runs.', [label('outcome')]),
   transitions: metric('transitions_total', 'counter', 'transitions', 'Committed state transitions.', [label('outcome')]),
   queueAge: metric('ready_task_queue_age_seconds', 'gauge', 'seconds', 'Age of the oldest ready task.', [label('task_type')]),
   timerLag: metric('timer_lag_seconds', 'gauge', 'seconds', 'Delay of the oldest due timer.'),
@@ -40,6 +40,7 @@ export const ENGINE_METRICS = {
   startOrSignalUnacknowledged: metric('start_or_signal_unacknowledged_total', 'counter', 'deliveries', 'Start-or-signal deliveries left unacknowledged for inbox redelivery.', [label('trigger_kind')]),
   runningActivities: metric('running_activities', 'gauge', 'activities', 'Currently running activities.', [label('task_type')]),
   waitingRuns: metric('waiting_runs', 'gauge', 'runs', 'Runs waiting by wait kind.', [label('wait_kind')]),
+  metricsAge: metric('metrics_age_seconds', 'gauge', 'seconds', 'Seconds since the last successful installation totals read; +Inf until the first success.'),
   databaseUnavailable: metric('database_unavailable', 'gauge', 'boolean', 'Database unavailable signal.', [label('process_role')]),
   brokerPublishFailure: metric('broker_publish_failures_total', 'counter', 'failures', 'Broker publication failures.'),
   stalledAdapter: metric('stalled_adapters', 'gauge', 'adapters', 'Adapters exceeding the configured provisional stalled threshold.', [label('task_type')]),

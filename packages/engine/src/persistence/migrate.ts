@@ -91,6 +91,12 @@ export async function migrate(settings: ConnectionSettings, runtimeRole: string)
       await client.query('INSERT INTO public.engine_migrations VALUES (10)');
       count++;
     }
+    if (!(await client.query('SELECT version FROM public.engine_migrations WHERE version=11')).rowCount) {
+      await client.query(await readFile(new URL('../../migrations/011_metrics.sql', import.meta.url), 'utf8').catch(() => readFile(new URL('../../../../migrations/011_metrics.sql', import.meta.url), 'utf8')));
+      await client.query(`GRANT EXECUTE ON FUNCTION public.workflow_metrics_totals() TO "${runtimeRole.replaceAll('"', '""')}"`);
+      await client.query('INSERT INTO public.engine_migrations VALUES (11)');
+      count++;
+    }
     await client.query('COMMIT'); return count;
   } catch (error) { await client.query('ROLLBACK'); throw error; }
   finally { await client.end(); }

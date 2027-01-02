@@ -34,7 +34,7 @@ if (process.send) process.once('message', async (c: Installation) => {
       const pool = runtimePool(c.settings); pool.on('error', () => {});
       const { server } = startAlphaEngineHost(pool, { workerIdentity: identity(c.publicKey, 'worker'), facadeIdentity: identity(c.publicKey, 'facade'),
         workerScope: c.scope, invokeRouteSecret: { name: 'invoke', key: 'token' }, valid: () => true },
-      { env: { ...validFixtures.engine, FW_DB_RUNTIME_USER: c.settings.user, FW_DB_RUNTIME_PASSWORD: c.settings.password }, listen: false });
+      { env: { ...validFixtures.engine, FW_METRICS_PORT: '0', FW_DB_RUNTIME_USER: c.settings.user, FW_DB_RUNTIME_PASSWORD: c.settings.password }, listen: false });
       startTimerLoop(pool, code => console.error(code));
       server.listen(0, '127.0.0.1', () => process.send?.({ port: (server.address() as { port: number }).port }));
     } else {

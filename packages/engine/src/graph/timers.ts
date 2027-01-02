@@ -1,3 +1,6 @@
+import { afterMetricCommit, metricSavepoint } from '../metrics/commit.js';
+import { engineMetrics, metricTaskType } from '../metrics/registry.js';
+import { ENGINE_METRICS } from '../metrics/catalogue.js';
 import type pg from 'pg';
 import { observeChild } from '../runs/children.js';
 import { transaction, type VerifiedScope } from '../persistence/index.js';
@@ -33,6 +36,7 @@ export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope, onError:
         ORDER BY due_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`, key)).rows[0];
       if (!row) return false;
       await client.query('SAVEPOINT timer_transition');
+      const discardTransitionMetrics = metricSavepoint(client);
       let acquiringWorker = false;
       try {
         const drop = () => client.query('DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, row.id]);
@@ -80,6 +84,7 @@ export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope, onError:
         if (timer.token && (!occurrence?.lease || occurrence.lease.token !== timer.token || occurrence.status !== 'ready')) return true;
         // A renewal moves the same durable row, so expired lease/heartbeat events cannot survive renewal.
         if (timer.kind === 'lease' && occurrence?.lease && Date.parse(occurrence.lease.until) > now) return true;
+        if (timer.kind === 'lease') afterMetricCommit(client, () => engineMetrics.add(ENGINE_METRICS.leaseExpiry, { task_type: metricTaskType(occurrence?.type) }));
         if (timer.kind === 'lease' && occurrence?.lease?.invokeStarted === false) {
           // A claim reserves execution; only the durable begin marker admits an
           // outside effect. Losing an unstarted reservation must not exhaust the
@@ -107,10 +112,12 @@ export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope, onError:
         // including worker crashes/timeouts and permanent result persistence errors.
         if (acquiringWorker || transientDatabaseFailure(error)) throw error;
         await client.query('ROLLBACK TO SAVEPOINT timer_transition');
+        discardTransitionMetrics();
         const failures = row.failure_count + 1;
         let gaveUp = false;
         if (failures >= 5) {
           await client.query('SAVEPOINT timer_settlement');
+          const discardSettlementMetrics = metricSavepoint(client);
           try {
             const prior = (await client.query<{state: GraphState}>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key,graphStateId(run.id)])).rows[0]?.state;
             let result: GraphResult;
@@ -136,9 +143,13 @@ export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope, onError:
             await saveGraph(client,scope,run.id,result.state);
             await client.query('DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4',[...key,row.id]);
             await client.query('UPDATE tasks SET lease_generation=lease_generation+1 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3',key);
+            if (row.payload.kind === 'lease') afterMetricCommit(client, () => engineMetrics.add(ENGINE_METRICS.leaseExpiry, {
+              task_type: metricTaskType(prior?.activations?.[row.payload.nodeId]?.task?.taskType),
+            }));
             gaveUp = true;
           } catch {
             await client.query('ROLLBACK TO SAVEPOINT timer_settlement');
+            discardSettlementMetrics();
           }
         }
         if (!gaveUp) {
