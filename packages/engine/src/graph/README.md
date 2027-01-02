@@ -94,11 +94,15 @@ transition in an exclusive lease from a pool of at most two reusable workers,
 warmed before evaluation and acquired lazily for live due timers. Alpha starts and
 completions never acquire a graph worker. One 5 second infrastructure deadline
 covers the transition. An 8 MiB JSON UTF-8 expression result budget is shared
-by ordinary graph nodes; each map item input has an independent 8 MiB budget. A timeout
+by ordinary graph nodes; each map item input has an independent 8 MiB budget. A result
+that is refused, by the budget or by its step (too large, or not a list), takes back
+all it charged, so the steps on an error path can still be evaluated. A timeout
 or worker crash terminates that worker and throws a retryable infrastructure
 error, rolling back the transaction without changing the run. Interpreter
 failures settle activations and discard all pending start-task commands. An exhausted or non-retryable task
-failure ends the run; no more tasks are claimed and late completions are stale.
+failure ends the run, unless the step has `onError` (see
+[When a step fails](#when-a-step-fails-onerror-rc-2-non-production)); when the run
+ends, no more tasks are claimed and late completions are stale.
 Graph completions validate the lease/attempt under the run row lock and ignore
 `expectedRevision`; alpha retains revision checking.
 
@@ -388,3 +392,75 @@ worker image must be updated with the engine: older workers refuse child tasks.
 Rollback: apply migration 009 before starting the new engine. An older engine
 refuses to publish these definitions but cannot progress runs of already published
 ones; cancel them before rolling back.
+
+## When a step fails: `onError` (RC 2, non-production)
+
+`task`, `sub-flow`, `map` and `approval` steps take an optional
+`"onError": { "next": "<node id>" }`. When such a step has failed for good, the
+run does not fail: the step ends as failed and its chain continues at
+`onError.next` instead of `next`. Branches running in parallel are not disturbed.
+
+> **Warning.** After `AMBIGUOUS_INVOKE`, `LEASE_EXPIRED` or `TASK_TIMEOUT` the
+> step's effect **may have happened**: the payment may be taken, the message may
+> be sent. The engine repeats nothing by following `onError`, but your error path
+> can. Branch on `error.code` and find out what happened before doing it again.
+
+```json
+{
+  "nodes": [
+    { "id": "order", "type": "sequence", "steps": ["pay", "record"] },
+    { "id": "pay", "type": "task", "taskType": "http.request", "input": {},
+      "next": "ship", "onError": { "next": "why" } },
+    { "id": "ship", "type": "task", "taskType": "http.request", "input": {} },
+    { "id": "why", "type": "branch", "arms": [
+      { "when": "nodes.pay.error.code in [\"AMBIGUOUS_INVOKE\", \"LEASE_EXPIRED\", \"TASK_TIMEOUT\"]", "next": "checkPayment" }
+    ], "default": "tellPerson" },
+    { "id": "checkPayment", "type": "task", "taskType": "email.send",
+      "input": { "subject": "Payment may have been taken: check before charging again" } },
+    { "id": "tellPerson", "type": "task", "taskType": "email.send",
+      "input": { "subject": "Payment failed", "code": "${nodes.pay.error.code}" } },
+    { "id": "record", "type": "task", "taskType": "db.query",
+      "input": { "paid": "${has(nodes.pay.error) ? false : true}",
+        "payment": "${has(nodes.pay.error) ? null : nodes.pay.output}" } }
+  ]
+}
+```
+
+Here the `sequence` joins the two paths: `record` runs after either of them.
+
+**Reading a step that may have failed.** A failed step has
+`nodes.<id>.error`, with `code` and `nodeId` (and `index` for a map item that
+failed a fail-fast map), and no `nodes.<id>.output`. A step that succeeded has
+`output` and no `error`. Reading an absent field is `INVALID_EXPRESSION`, so test
+with `has(nodes.<id>.error)`, which is `false` for a step that succeeded or never
+ran, and read `output` or `error` only in the matching side of `? :` or in the
+matching branch arm, as `record` does. The error's text is never available to
+expressions; it stays in the history as before.
+
+**What is caught.** A task or sub-flow after its retries and time limits
+(including `AMBIGUOUS_INVOKE`, `LEASE_EXPIRED`, `TASK_TIMEOUT` and a task's own
+`OUTPUT_TOO_LARGE`); an invalid expression in the step's input or a map's
+collection; `SUB_FLOW_FAILED`, also when the child was cancelled directly;
+`MAP_COLLECTION_NOT_LIST`, `MAP_MAX_ITEMS_EXCEEDED` and a fail-fast map; and
+`APPROVAL_TIMEOUT` with `onTimeout: "fail"`. A `continue` map keeps its item
+errors in its result, as before. A caught fail-fast map cancels its other items:
+their tasks are not handed out again, their results are stale and their child
+runs are cancelled.
+
+**What is not caught:** the run's `timeout`, cancellation of this run,
+`TIMER_TRANSITION_FAILED` and `MAP_RESULT_TOO_LARGE` (the map's result is too
+large for the run).
+
+A run whose errors were caught and whose remaining steps succeed ends
+`succeeded`. The failed step stays `failed` in `GET /runs/{id}/nodes`, and its
+`node.ended` event carries `outcome: "failed"` and `error`. The chain carries on
+with the output it had before the failed step; a parallel branch with none yields
+`null`. A failure on the error path of a step without its own `onError` fails the
+run with that second error, and `onFailure` runs as usual.
+
+Publication validates the edge like `next`: the target must exist, it may not
+form a cycle, and it counts for reachability and concurrent reuse. It may be the
+same node as `next`. A map body and the run-level `onFailure` step do not take
+`onError`. Definitions without the field keep their plan hash and behavior; no
+migration is needed. An older engine refuses to publish the field and cannot
+continue runs of definitions that use it: cancel them before rolling back.

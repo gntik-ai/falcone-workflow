@@ -4,11 +4,13 @@ export const TASK_TYPES = Object.keys(TASK_LEASE_MS) as TaskType[];
 /** A child is at most this many sub-flow levels below the root run. */
 export const MAX_SUB_FLOW_DEPTH = 5;
 export interface ChildPlan { flowRef: string; definitionVersion: string; compiledPlanHash: string }
+/** The step that follows when this one has failed for good, instead of `next`. */
+export interface ErrorEdge { next: string }
 export type Node = { id: string; name?: string; description?: string } & (
-  ({ type: 'sub-flow'; input?: unknown; next?: string } & ChildPlan) |
-  { type: 'task'; taskType: typeof TASK_TYPES[number]; input?: unknown; retryPolicy?: RetryPolicy; next?: string } |
-  { type: 'map'; collection: string; maxItems: number; maxConcurrency: number; failurePolicy: { mode: 'fail-fast' | 'continue' }; body: Extract<Node, {type: 'task'}> | Extract<Node, {type: 'sub-flow'}>; next?: string } |
-  { type: 'approval'; next?: string; timeout?: string; onTimeout?: 'fail' | 'reject' } |
+  ({ type: 'sub-flow'; input?: unknown; next?: string; onError?: ErrorEdge } & ChildPlan) |
+  { type: 'task'; taskType: typeof TASK_TYPES[number]; input?: unknown; retryPolicy?: RetryPolicy; next?: string; onError?: ErrorEdge } |
+  { type: 'map'; collection: string; maxItems: number; maxConcurrency: number; failurePolicy: { mode: 'fail-fast' | 'continue' }; body: Extract<Node, {type: 'task'}> | Extract<Node, {type: 'sub-flow'}>; next?: string; onError?: ErrorEdge } |
+  { type: 'approval'; next?: string; timeout?: string; onTimeout?: 'fail' | 'reject'; onError?: ErrorEdge } |
   { type: 'wait'; duration: string; next?: string } |
   { type: 'sequence'; steps: string[]; next?: string } |
   { type: 'branch'; arms: { when: string; next: string }[]; default?: string } |
@@ -35,13 +37,18 @@ export interface Activation {
   scheduledAt?: number; scheduleOperationId?: string; deadline?: number;
   /** Closed by a failure elsewhere or by cancellation, never completed. */
   aborted?: boolean;
+  /** Set when the step failed; on a done, not aborted step the failure was caught by onError. */
   error?: unknown;
 }
+/** All that later expressions learn about a caught error: never its text. */
+export interface CaughtError { code: string; nodeId: string; index?: number }
 export interface GraphState {
   runDeadline?: number; failureDeadline?: number; failureStarted?: boolean; originalError?: GraphState['error'];
   decisions?: Record<string, unknown>;
   counts?: Record<string, number>;
-  input: Record<string, unknown>; nodes: Record<string, { output: unknown }>;
+  /** Operations of map items dropped by a caught failure; their queued tasks must never run. */
+  abandoned?: string[];
+  input: Record<string, unknown>; nodes: Record<string, { output?: unknown; error?: CaughtError }>;
   activations: Record<string, Activation>; status: 'running' | 'succeeded' | 'failed' | 'cancelled';
   output?: unknown; error?: { code: string; nodeId: string; index?: number; reason?: unknown; retryable?: boolean };
 }
@@ -50,5 +57,5 @@ export type GraphEvent = ({ kind: 'start'; input: Record<string, unknown> } |
 export type Command = { kind: 'start_task'; taskType: typeof TASK_TYPES[number]; operationId?: string; nodeId: string; target?: string; input: unknown; attempt?: number; retryPolicy?: RetryPolicy } |
   { kind: 'timer'; id: string; dueAt: number; payload: GraphTimer } |
   { kind: 'finish'; output: unknown } | { kind: 'fail'; code: string; nodeId: string };
-export interface GraphResult { state: GraphState; commands: Command[]; events: { kind: 'node.waiting' | 'node.decided' | 'node.started' | 'node.ended' | 'task.failed' | 'task.scheduled' | 'task.retry_scheduled'; nodeId: string; error?: unknown; attempt?: number; nextAt?: number; operationId?: string; input?: unknown; output?: unknown }[] }
-export interface Evaluation { observe?(event: GraphResult['events'][number]): void; expression(source: string, context: Record<string, unknown>): unknown; value(value: unknown, context: Record<string, unknown>): unknown }
+export interface GraphResult { state: GraphState; commands: Command[]; events: { kind: 'node.waiting' | 'node.decided' | 'node.started' | 'node.ended' | 'task.failed' | 'task.scheduled' | 'task.retry_scheduled'; nodeId: string; error?: unknown; outcome?: 'failed'; attempt?: number; nextAt?: number; operationId?: string; input?: unknown; output?: unknown }[] }
+export interface Evaluation { observe?(event: GraphResult['events'][number]): void; expression(source: string, context: Record<string, unknown>, accept?: (result: unknown) => void): unknown; value(value: unknown, context: Record<string, unknown>, accept?: (result: unknown) => void): unknown }

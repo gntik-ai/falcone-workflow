@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { wait } from './wait.js';
 import { duration } from './duration.js';
 import { retryable, retryDelay } from './retry.js';
@@ -16,8 +17,9 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
   const result: GraphResult = { state, commands: [], events: [] };
   if (state.status !== 'running') return result;
   // The data an occurrence saw is recorded on its own event, so history never depends on the latest state.
-  const emit = (kind: 'node.started' | 'node.ended', nodeId: string, data?: { input?: unknown; output?: unknown }) => {
-    const event: GraphResult['events'][number] = { kind, nodeId, ...(data?.input === undefined ? {} : { input: data.input }), ...(data?.output === undefined ? {} : { output: data.output }) };
+  const emit = (kind: 'node.started' | 'node.ended', nodeId: string, data?: { input?: unknown; output?: unknown; outcome?: 'failed'; error?: unknown }) => {
+    const event: GraphResult['events'][number] = { kind, nodeId, ...(data?.input === undefined ? {} : { input: data.input }), ...(data?.output === undefined ? {} : { output: data.output }),
+      ...(data?.outcome === undefined ? {} : { outcome: data.outcome, error: data.error }) };
     result.events.push(event); evaluator.observe?.(event); return event;
   };
   const now = event.now ?? 0;
@@ -45,9 +47,12 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
   const pumping = new Set<string>();
   const pumpContexts = new Map<string, WeakMap<object, unknown>>();
   const end = (activation: Activation) => {
-    activation.done = true; emit('node.ended', activation.id, { output: activation.output });
     const node = nodes.get(activation.id)!;
-    if ('next' in node && node.next) { start(node.next, activation.parent, activation.output, activation.chainId); return; }
+    // A caught step ends as failed and its chain goes on at onError.next, carrying what the step received.
+    const failed = activation.error !== undefined;
+    activation.done = true; emit('node.ended', activation.id, failed ? { outcome: 'failed', error: activation.error } : { output: activation.output });
+    const next = failed ? errorEdge(activation.id)!.next : 'next' in node ? node.next : undefined;
+    if (next) { start(next, activation.parent, activation.output, activation.chainId); return; }
     if (!activation.parent) {
       if (state.failureStarted) { settleFailure(result, state.originalError!.code, state.originalError!.nodeId); return; }
       state.status = 'succeeded'; state.output = activation.output ?? null;
@@ -85,6 +90,37 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
       if (next) start(next, parent.id, parent.output); else end(parent);
     }
   };
+  const errorEdge = (id: string) => { const node = nodes.get(id)!; return 'onError' in node ? node.onError : undefined; };
+  /** The step has failed for good and has an onError: record code and node only, then follow the edge. */
+  const caught = (activation: Activation, code: unknown, index?: number) => {
+    const error = { code: typeof code === 'string' && code ? code : 'TASK_FAILED', nodeId: activation.id, ...(index === undefined ? {} : { index }) };
+    if (activation.map) {
+      abandonItems(activation);
+      delete activation.map;
+      // The edge may lead back to this map in a sequence; that is a new pump.
+      pumping.delete(activation.id); pumpContexts.delete(activation.id);
+    }
+    activation.error = error;
+    Object.defineProperty(state.nodes, activation.id, { value: { error: { ...error } }, enumerable: true, writable: true, configurable: true });
+    end(activation);
+  };
+  /** Close the items of a failed map while the run goes on: nothing of theirs may still be started. */
+  const abandonItems = (map: Activation) => {
+    const dropped = new Set<string>();
+    for (const id of map.pending) {
+      const item = state.activations[id];
+      if (!item || item.done) continue;
+      item.done = true; item.aborted = true; emit('node.ended', id);
+      if (item.operationId) dropped.add(item.operationId);
+    }
+    map.pending = [];
+    result.commands = result.commands.filter(c => c.kind === 'start_task' ? !dropped.has(c.operationId ?? c.nodeId) : c.kind !== 'timer' || !dropped.has(c.payload.operationId));
+    state.abandoned = [...state.abandoned ?? [], ...dropped];
+  };
+  const stepFailed = (activation: Activation, code: string) => {
+    if (errorEdge(activation.id)) caught(activation, code);
+    else settleFailure(result, code, activation.id);
+  };
   const start = (id: string, parent: string | null, inherited?: unknown, chainId = id, mapIndex?: number) => {
     current = id;
     const node = nodes.get(id)!;
@@ -97,7 +133,7 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
         activation.attempt = 1; activation.scheduledAt = now;
         if (node.retryPolicy?.timeouts?.scheduleToClose) activation.deadline = now + duration(node.retryPolicy.timeouts.scheduleToClose);
         try { dispatch(node, activation); } catch (error) {
-          if (activation.mapIndex === undefined) throw error;
+          if (activation.mapIndex === undefined && !node.onError) throw error;
           failAttempt(activation, { code: 'INVALID_EXPRESSION', retryable: false });
           break;
         }
@@ -108,7 +144,7 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
       }
       case 'sub-flow': {
         try { activation.child = childInput(node, nodeContext(activation), itemEvaluator(activation)); } catch (error) {
-          if (activation.mapIndex === undefined) throw error;
+          if (activation.mapIndex === undefined && !node.onError) throw error;
           failAttempt(activation, { code: 'INVALID_EXPRESSION', retryable: false });
           break;
         }
@@ -120,9 +156,18 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
       }
       case 'map': {
         const source = node.collection;
-        const collection = evaluator.expression(source.startsWith('${') ? source.slice(2, -1) : source, context());
-        if (!Array.isArray(collection)) { settleFailure(result, 'MAP_COLLECTION_NOT_LIST', id); break; }
-        if (collection.length > node.maxItems) { settleFailure(result, 'MAP_MAX_ITEMS_EXCEEDED', id); break; }
+        let collection: unknown, refused: string | undefined;
+        try {
+          collection = evaluator.expression(source.startsWith('${') ? source.slice(2, -1) : source, context(), value => {
+            refused = !Array.isArray(value) ? 'MAP_COLLECTION_NOT_LIST' : value.length > node.maxItems ? 'MAP_MAX_ITEMS_EXCEEDED' : undefined;
+            if (refused) throw new Error(refused);
+          });
+        } catch (error) {
+          if (refused) { stepFailed(activation, refused); break; }
+          if (!node.onError) throw error;
+          caught(activation, 'INVALID_EXPRESSION'); break;
+        }
+        assert(Array.isArray(collection));
         activation.map = { collection, cursor: 0, items: [] };
         pump(activation, node); break;
       }
@@ -162,14 +207,14 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
     // Shared input/nodes are boxed once per pump, while every item keeps its own result budget.
     pumpContexts.set(activation.id, new WeakMap());
     const map = activation.map!;
-    while (state.status === 'running' && activation.pending.length < node.maxConcurrency && map.cursor < map.collection.length) {
+    while (state.status === 'running' && !activation.done && activation.pending.length < node.maxConcurrency && map.cursor < map.collection.length) {
       const index = map.cursor++;
       const id = itemId(node.id, index);
       activation.pending.push(id); start(id, activation.id, undefined, id, index);
     }
     pumping.delete(activation.id);
     pumpContexts.delete(activation.id);
-    if (state.status === 'running' && !activation.pending.length) {
+    if (state.status === 'running' && !activation.done && !activation.pending.length) {
       activation.output = { items: map.items };
       delete activation.map;
       Object.defineProperty(state.nodes, activation.id, {value:{output:activation.output},enumerable:true,writable:true,configurable:true});
@@ -217,7 +262,8 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
           activation.output = { error: { code: code ?? 'TASK_FAILED', ...(childCode === undefined ? {} : { childCode }) } };
           end(activation); return;
         }
-      }
+        if (errorEdge(parent.id)) { caught(parent, (error as {code?: unknown} | null | undefined)?.code, activation.mapIndex); return; }
+      } else if (errorEdge(activation.id)) { caught(activation, (error as {code?: unknown} | null | undefined)?.code); return; }
       if (state.failureStarted) {
         activation.error = error ?? {code:'TASK_FAILED'};
         activation.output = {error:activation.error};
@@ -242,7 +288,7 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
           if (activation.phase !== 'approval' || now < (activation.nextAt ?? Infinity)) return result;
           const node = nodes.get(activation.id)!;
           if (node.type !== 'approval') return result;
-          if (node.onTimeout !== 'reject') settleFailure(result, 'APPROVAL_TIMEOUT', activation.id);
+          if (node.onTimeout !== 'reject') stepFailed(activation, 'APPROVAL_TIMEOUT');
           else {
             activation.output = {approved:false,comment:null,decidedBy:null,decidedAt:new Date(now).toISOString()};
             Object.defineProperty(state.nodes, activation.id, {value:{output:activation.output},enumerable:true,writable:true,configurable:true});
