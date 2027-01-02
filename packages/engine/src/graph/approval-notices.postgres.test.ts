@@ -5,6 +5,7 @@ import pg from 'pg';
 import { migrate } from '../persistence/migrate.js';
 import { clusterApi, withNamespace } from '../persistence/harness.js';
 import { approvalNoticesContract } from '../../test/approval-notices-contract.js';
+import { noticeUpdatePostgresContract } from '../../test/notice-update-postgres-contract.js';
 import { approvalContract } from '../../test/approval-contract.js';
 
 test('RC2 PostgreSQL approval forms and durable notice lifecycle', async t => {
@@ -22,6 +23,7 @@ test('RC2 PostgreSQL approval forms and durable notice lifecycle', async t => {
       await admin.query(`CREATE DATABASE ${database} OWNER ${owner}`);
       const testSettings = {...settings,database,user:owner,password};
       await migrate(testSettings,runtime);
+      await t.test('notice updates use the ready index and skip runs without notices', () => noticeUpdatePostgresContract(testSettings,{...testSettings,user:runtime}));
       await t.test('approval form decisions', () => approvalContract({...testSettings,user:runtime}));
       await t.test('durable notices', () => approvalNoticesContract({...testSettings,user:runtime}));
     } finally {
