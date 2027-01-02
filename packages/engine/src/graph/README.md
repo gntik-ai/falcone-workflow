@@ -375,7 +375,8 @@ Whenever a step stops being live (parent cancelled, `timeout` expired, a sibling
 failed, fail-fast map), its child and every run below it are cancelled in the same
 transaction, with `run.cancelled` reason `PARENT_STOPPED`. Cancelling a child does
 not cancel its parent; it fails the parent's step. A rerun of a child is a new
-run without a parent.
+run without a parent. Continuing with `from:"failed"` is allowed only on a root
+run; its failed sub-flow steps start new children from the beginning.
 
 Cancelling children waits for their run locks. A transaction therefore returns its
 graph worker to the pool before it persists a transition, so that children waiting

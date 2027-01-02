@@ -26,6 +26,10 @@ export interface RetryPolicy {
 export type TimerKind = 'child' | 'runTimeout' | 'failureTimeout' | 'approval' | 'wait' | 'retry' | 'scheduleToClose' | 'startToClose' | 'heartbeat' | 'lease';
 export interface GraphTimer { nodeId: string; operationId: string; kind: TimerKind; token?: string }
 export interface Activation {
+  /** A closed activation copied into a continuation, never dispatched again. */
+  reused?: boolean;
+  /** Internal, consumed by the first continuation transition. */
+  restart?: boolean;
   id: string; chainId: string; parent: string | null; pending: string[]; remaining: string[];
   output?: unknown; done: boolean;
   map?: { collection: unknown[]; cursor: number; items: unknown[] };
@@ -43,6 +47,9 @@ export interface Activation {
 /** All that later expressions learn about a caught error: never its text. */
 export interface CaughtError { code: string; nodeId: string; index?: number }
 export interface GraphState {
+  /** Item results remain in their parent map; only reuse identities are retained here. */
+  reusedMapItems?: string[];
+  continuation?: { rerunOf: string; resumedFrom: string[] };
   runDeadline?: number; failureDeadline?: number; failureStarted?: boolean; originalError?: GraphState['error'];
   decisions?: Record<string, unknown>;
   counts?: Record<string, number>;
@@ -53,6 +60,7 @@ export interface GraphState {
   output?: unknown; error?: { code: string; nodeId: string; index?: number; reason?: unknown; retryable?: boolean };
 }
 export type GraphEvent = ({ kind: 'start'; input: Record<string, unknown> } |
+  { kind: 'resume'; containers: string[]; resumedFrom: string[] } |
   { kind: 'completed'; nodeId: string; output: unknown } | { kind: 'failed'; nodeId: string; error?: unknown } | { kind: 'timer'; nodeId: string; operationId: string; timerKind: TimerKind; error?: unknown }) & { now?: number };
 export type Command = { kind: 'start_task'; taskType: typeof TASK_TYPES[number]; operationId?: string; nodeId: string; target?: string; input: unknown; attempt?: number; retryPolicy?: RetryPolicy } |
   { kind: 'timer'; id: string; dueAt: number; payload: GraphTimer } |

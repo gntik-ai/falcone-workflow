@@ -3,7 +3,7 @@
   "info": {
     "title": "Falcone internal run controls API (beta)",
     "version": "1.0.0",
-    "description": "Additive beta extension of the internal run API: run history, run list, per-node status, cancel and rerun. Tenant, workspace and actor come only from the facade-verified context of the authenticated service identity, never from request fields. Every route is limited to that verified tenant and workspace. Out of scope: SSE frames, terminate, resume from a failed step."
+    "description": "Additive beta extension of the internal run API: run history, run list, per-node status, cancel and rerun. Tenant, workspace and actor come only from the facade-verified context of the authenticated service identity, never from request fields. Every route is limited to that verified tenant and workspace. Out of scope: SSE frames, terminate."
   },
   "paths": {
     "/runs": {
@@ -324,7 +324,7 @@
     "/runs/{runId}/rerun": {
       "post": {
         "operationId": "rerunRun",
-        "description": "Starts a new run of the same pinned plan with the same input, labels and attributes, linked by rerunOf. The caller's present authority and scope are used, never the old run's. The same idempotencyKey returns the same new run (200).",
+        "description": "Creates a new run with the same pinned plan, input, labels and attributes under current authority. With from=failed, only failed root runs are allowed; completed steps are reused with original times. Unknown outcomes require repeatUnknown=true. Refusals do not reserve the idempotency key; accepted keys conflict when options change. Failed child steps start new children from the beginning. The source run is unchanged.",
         "parameters": [
           {
             "name": "runId",
@@ -388,7 +388,7 @@
             }
           },
           "409": {
-            "description": "The start request of this run was not retained, so it cannot be rerun.",
+            "description": "Rerun or continuation refused with a stable reason. Unknown outcomes include stepIds and require repeatUnknown=true. Refused requests do not reserve the key.",
             "content": {
               "application/json": {
                 "schema": {
@@ -527,6 +527,17 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 256
+          },
+          "from": {
+            "type": "string",
+            "enum": [
+              "failed"
+            ],
+            "description": "Continue a failed root run; omitting this starts from the beginning."
+          },
+          "repeatUnknown": {
+            "type": "boolean",
+            "description": "Explicit consent to repeat begun steps whose outcomes are unknown. Meaningful only with from=failed; ignored when from is omitted, including for idempotency comparisons."
           }
         }
       },
@@ -618,6 +629,13 @@
           "rerunOf": {
             "type": "string",
             "minLength": 1
+          },
+          "resumedFrom": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         }
       },
@@ -631,8 +649,22 @@
           "reason": {
             "type": "string",
             "enum": [
-              "rerun_unavailable"
+              "rerun_unavailable",
+              "run_not_failed",
+              "child_run",
+              "state_unavailable",
+              "start_request_unavailable",
+              "unsupported_plan",
+              "outcome_unknown",
+              "idempotency_conflict"
             ]
+          },
+          "stepIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         }
       },
@@ -753,6 +785,9 @@
             "enum": [
               true
             ]
+          },
+          "reused": {
+            "type": "boolean"
           }
         }
       },
@@ -821,7 +856,7 @@
             "$ref": "#/components/schemas/ApprovalDecision"
           },
           "output": {
-            "description": "Failure handler result, included only when include=data is requested."
+            "description": "Step result, included only with include=data for completed steps without an error or abortion (and the onFailure handler). Cut at 16 KiB as a prefix of JSON text when truncated is true."
           },
           "children": {
             "type": "array",
@@ -829,6 +864,19 @@
             "items": {
               "$ref": "#/components/schemas/ChildRunLink"
             }
+          },
+          "reused": {
+            "type": "boolean"
+          },
+          "error": {
+            "description": "Failure of this activation, including caught failures."
+          },
+          "truncated": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "Output was cut at 16 KiB; appears only with include=data."
           }
         }
       },
@@ -1039,6 +1087,23 @@
           "index": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "RunLineage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "rerunOf": {
+            "type": "string",
+            "minLength": 1
+          },
+          "resumedFrom": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         }
       }

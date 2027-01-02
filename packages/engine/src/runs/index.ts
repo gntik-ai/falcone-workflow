@@ -1,6 +1,8 @@
 import { engineMetrics } from '../metrics/registry.js';
 export { decideNode } from './decision.js';
 import { prepareGraphWorker, type GraphWorker } from '../graph/host.js';
+import { mapItemId } from '../graph/map-items.js';
+import type { Continuation } from '../graph/resume.js';
 import { runInput } from '../graph/validate.js';
 import type { GraphPlan } from '../graph/types.js';
 import { databaseNow, graphTasks, graphTimers, graphView, saveGraph } from '../graph/persistence.js';
@@ -30,6 +32,8 @@ export interface RunView {
   terminalOutcome: 'none' | 'succeeded' | 'failed' | 'cancelled' | 'terminated';
   output?: unknown;
   error?: unknown;
+  rerunOf?: string;
+  resumedFrom?: string[];
 }
 export type StartResult = { status: 200 | 201; body: { runId: string; acceptance: 'accepted' } }
   | { status: 400; body: { reason: 'invalid_request' } }
@@ -59,7 +63,7 @@ export interface ChildRun {
   worker: GraphWorker;
 }
 /** Shared by start, rerun and sub-flow children. Only an external start has a start idempotency record. */
-export async function createRun(pool: pg.Pool, scope: VerifiedScope, input: StartRunRequest, rerunOf?: string, inside?: pg.PoolClient, child?: ChildRun): Promise<StartResult> {
+export async function createRun(pool: pg.Pool, scope: VerifiedScope, input: StartRunRequest, rerunOf?: string, inside?: pg.PoolClient, child?: ChildRun, resume?: Continuation): Promise<StartResult> {
   // Copy only contract fields. Scope is exclusively supplied by the authenticated facade.
   const request = JSON.stringify({ idempotencyKey: input.idempotencyKey, flowRef: input.flowRef,
     definitionVersion: input.definitionVersion, compiledPlanHash: input.compiledPlanHash,
@@ -118,9 +122,34 @@ export async function createRun(pool: pg.Pool, scope: VerifiedScope, input: Star
       if ('field' in checked) return { status: 422, body: { reason: 'invalid_input', field: checked.field } };
       const runId = randomUUID();
       worker ??= await prepareGraphWorker();
-      const result = await worker.transition(plan.plan, undefined, { kind: 'start', input: checked.input, now: await databaseNow(client) });
+      if (resume && rerunOf) resume.state.continuation = { rerunOf, resumedFrom: resume.resumedFrom };
+      const now = await databaseNow(client);
+      const result = resume
+        ? await worker.transition(plan.plan, resume.state, { kind: 'resume', containers: resume.containers, resumedFrom: resume.resumedFrom, now })
+        : await worker.transition(plan.plan, undefined, { kind: 'start', input: checked.input, now });
       const state = graphView(runId, result);
       await client.query('INSERT INTO runs (tenant_id,workspace_id,id,root_id,state,plan_hash,interpreter_version,flow_ref,definition_version,rerun_of,request) VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8,$9,$10)', [scope.tenantId, scope.workspaceId, runId, JSON.stringify(state), input.compiledPlanHash, plan.interpreter_version, input.flowRef, plan.definition_version, rerunOf ?? null, request]);
+      if (resume && rerunOf) {
+        const reused = [...Object.values(result.state.activations).filter(a => a.reused).map(a => a.id), ...result.state.reusedMapItems ?? []];
+        // A caught map may have compacted its results, but its closed item history
+        // is still part of the reused error path, including dropped items.
+        for (const node of plan.plan.graph.nodes) if (node.type === 'map' && result.state.activations[node.id]?.reused)
+          for (let index = 0; index < node.maxItems; index++) reused.push(mapItemId([...plan.plan.graph.nodes, ...(plan.plan.graph.onFailure ? [plan.plan.graph.onFailure] : [])], node.id, index));
+        // A restarted activation may also have earlier completed sequence visits.
+        // Keep their history up to (but excluding) the last visit's start.
+        await client.query(`INSERT INTO run_events (tenant_id,workspace_id,run_id,sequence,payload,at)
+          SELECT tenant_id,workspace_id,$4,row_number() OVER (ORDER BY sequence),payload || '{"reused":true}'::jsonb,at
+          FROM run_events AS source WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3
+            AND (payload->>'nodeId'=ANY($5::text[]) OR (
+              payload->>'nodeId'=ANY($6::text[]) AND sequence < (
+                SELECT max(visit.sequence) FROM run_events AS visit
+                WHERE visit.tenant_id=source.tenant_id AND visit.workspace_id=source.workspace_id
+                  AND visit.run_id=source.run_id AND visit.payload->>'nodeId'=source.payload->>'nodeId'
+                  AND visit.payload->>'kind'='node.started'
+              )
+            ))`,
+          [scope.tenantId, scope.workspaceId, rerunOf, runId, reused, resume.resumedFrom]);
+      }
       await link(client, runId);
       await client.query('INSERT INTO execution_authorities (tenant_id,workspace_id,run_id,reference) VALUES ($1,$2,$3,$4)', [scope.tenantId, scope.workspaceId, runId, randomBytes(32).toString('base64url')]);
       if (keyed) await client.query('INSERT INTO start_idempotency (tenant_id,workspace_id,flow_id,key,run_id,request) VALUES ($1,$2,$3,$4,$5,$6)', [...key, runId, request]);

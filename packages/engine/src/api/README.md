@@ -173,7 +173,15 @@ pinned run contract at load time; the pinned alpha files are untouched).
   engine stops (`signal` option of `createEngineHttpHandler`); resume from `nextAfter`.
 - `GET /runs/{id}/nodes?include=data`: per plan node `status` (pending, ready, running, waiting, done,
   failed, skipped, cancelled), `attempt`, `startedAt`, `endedAt`, and `decision` when decided.
-  Decision comments appear only with `include=data`. Sub-flow steps (and maps of them) list
+  `error` describes failed activations, including caught failures, and appears regardless of
+  `include`. `reused: true` marks steps retained by a continuation with their original times.
+  With `include=data`, `output` contains the result of a completed step without an error or
+  abortion; the onFailure handler also exposes its output. Each output is cut at 16 KiB
+  (a prefix of its JSON text), with `truncated: true` when cut. Decision comments appear
+  only with `include=data`. Continuations additionally list active map items and reused
+  completed items, with `nodeId` encoded as the JSON array `["map", mapNodeId, itemIndex]`.
+  If this id collides with a plan node, it is repeatedly wrapped as a JSON single-element
+  string array until unique. Ordinary runs list only plan nodes. Sub-flow steps (and maps of them) list
   `children` as `{runId, index?}`; a child run's answer carries `parent: {runId, nodeId, index?}`.
 - `POST /runs/{id}/nodes/{nodeId}/decision {idempotencyKey, approved, comment?, decidedBy}`:
   decides a waiting approval; `decidedBy` must equal the verified assertion actor. Returns
@@ -190,6 +198,19 @@ pinned run contract at load time; the pinned alpha files are untouched).
   scope and gets its own execution authority, never the old run's. `409 rerun_unavailable`
   for runs whose start request was not retained (started before migration 008 without a
   start record).
+  Optional `from: "failed"` continues a failed root run in a new run: finished steps,
+  approval decisions, completed parallel branches and map results are reused. The
+  response and run view include `resumedFrom`, the steps starting afresh. Reused
+  nodes and history carry `reused:true` and their original timestamps. Failed
+  sub-flow steps start new children from the beginning. The new run has its own
+  timeout and failure handler; the source remains unchanged.
+  Unknown outcomes return `409 outcome_unknown` with `stepIds`; an
+  explicit `repeatUnknown:true` accepts repeating those effects. Without `from`,
+  `repeatUnknown` is ignored, including when comparing idempotency options. Other continuation
+  refusals are `run_not_failed`, `child_run`, `state_unavailable`,
+  `start_request_unavailable` and `unsupported_plan`. Refusals reserve no key.
+  After acceptance the same key and options replay the new run; different options
+  return `409 idempotency_conflict`. Input and plan cannot be changed here.
 
 `POST /runs` accepts optional `startBefore`, an RFC 3339 timestamp with an explicit
 zone. Acceptance uses the database clock after acquiring the start idempotency
@@ -214,3 +235,8 @@ Requests without cursors retain their existing behavior.
 
 Migration 010 drops the unused `runs_newest` expression index. After rollback,
 the previous image still works but its expression ordering loses that index.
+
+Continuations require no database migration. Before rolling back to an image that
+predates continuation support, end or cancel open continued runs. Deployment and
+staging verification require the operator's release approval; this contract does
+not change the Falcone facade or console.

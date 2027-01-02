@@ -3,6 +3,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { readSnapshot, transaction, type VerifiedScope } from '../persistence/index.js';
 import { applyTransition } from '../transitions/index.js';
 import { cancelLocked, graphStateId } from '../graph/persistence.js';
+import { completedMapItems } from '../graph/map-items.js';
+import { continuation } from '../graph/resume.js';
+import type { Continuation } from '../graph/resume.js';
 import type { GraphPlan, GraphState } from '../graph/types.js';
 import { createRun, type PinnedPlan, type RunView, type StartRunRequest } from './index.js';
 import type { Occurrence } from './completion.js';
@@ -188,7 +191,7 @@ export async function listRuns(pool: pg.Pool, scope: VerifiedScope, query: { sta
 
 export interface ChildLink { runId: string; index?: number }
 export interface ParentLink { runId: string; nodeId: string; index?: number }
-export interface NodeView { children?: ChildLink[]; nodeId: string; status: NodeStatus; attempt?: number; startedAt?: string; endedAt?: string; decision?: unknown; output?: unknown }
+export interface NodeView { children?: ChildLink[]; nodeId: string; status: NodeStatus; attempt?: number; startedAt?: string; endedAt?: string; decision?: unknown; output?: unknown; truncated?: true; reused?: boolean; error?: unknown }
 export async function getRunNodes(pool: pg.Pool, scope: VerifiedScope, runId: string, query: Record<string,string> = {}): Promise<
   { status: 200; body: { runId: string; parent?: ParentLink; nodes: NodeView[] } } | NotFound | BadRequest> {
   if (query.include !== undefined && query.include !== 'data') return badRequest;
@@ -225,8 +228,14 @@ export async function getRunNodes(pool: pg.Pool, scope: VerifiedScope, runId: st
         `SELECT state->>'graphNodeId' AS node FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND state->>'status'='ready'
          AND (state->'lease'->>'until')::timestamptz>clock_timestamp()`, [scope.tenantId, scope.workspaceId, runId])).rows.map(r => r.node));
       const failing = new Set<string>();
+      for (const a of Object.values(state?.activations ?? {})) if (a.mapIndex !== undefined && a.parent === state?.error?.nodeId && a.mapIndex === state.error.index) failing.add(a.id);
       for (let id: string | null | undefined = state?.error?.nodeId; id && Object.hasOwn(state!.activations, id) && !failing.has(id); id = state!.activations[id]!.parent) failing.add(id);
-      return { status: 200, body: { runId, ...parent, nodes: [...plan.graph.nodes, ...(plan.graph.onFailure ? [plan.graph.onFailure] : [])].map((node): NodeView => {
+      const items = Object.values(state?.continuation ? state.activations : {}).flatMap(a => {
+        if (a.mapIndex === undefined) return [];
+        const map = plan.graph.nodes.find(n => n.id === a.parent);
+        return map?.type === 'map' ? [{ ...map.body, id: a.id }] : [];
+      });
+      return { status: 200, body: { runId, ...parent, nodes: [...plan.graph.nodes, ...items, ...(plan.graph.onFailure ? [plan.graph.onFailure] : [])].map((node): NodeView => {
         const activation = state && Object.hasOwn(state.activations, node.id) ? state.activations[node.id] : undefined;
         let status: NodeStatus;
         if (!activation) status = unreached;
@@ -234,10 +243,18 @@ export async function getRunNodes(pool: pg.Pool, scope: VerifiedScope, runId: st
         else if (activation.phase === 'approval' || activation.phase === 'wait' || activation.phase === 'retry' || activation.phase === 'subflow') status = 'waiting';
         else if (activation.phase === 'task') status = leased.has(node.id) ? 'running' : 'ready';
         else status = 'running';
+        const error = activation?.error ?? (state?.error && (state.error.nodeId === node.id || (activation?.mapIndex !== undefined && activation.parent === state.error.nodeId && activation.mapIndex === state.error.index)) ? state.error : undefined);
         const decision = node.type === 'approval' && activation?.done && !activation.aborted && activation.error === undefined && activation.output ? {...activation.output as Record<string,unknown>} : undefined;
         if (decision && query.include !== 'data') delete decision.comment;
-        return { nodeId: node.id, status, ...(children.has(node.id) ? { children: children.get(node.id)! } : {}), ...(decision ? {decision} : {}), ...(activation?.attempt !== undefined ? { attempt: activation.attempt } : {}), ...(query.include === 'data' && node.id === plan.graph.onFailure?.id && activation?.output !== undefined ? {output:activation.output} : {}), ...times.get(node.id) };
-      }) } };
+        const output = query.include === 'data' && activation?.output !== undefined && (node.id === plan.graph.onFailure?.id || (activation.done && !activation.aborted && activation.error === undefined)) ? cut(activation.output) : undefined;
+        return { nodeId: node.id, status, ...(activation?.reused ? { reused: true } : {}), ...(error !== undefined ? { error } : {}), ...(children.has(node.id) ? { children: children.get(node.id)! } : {}), ...(decision ? {decision} : {}), ...(activation?.attempt !== undefined ? { attempt: activation.attempt } : {}), ...(output ? { output: output.value, ...(output.truncated ? { truncated: true as const } : {}) } : {}), ...times.get(node.id) };
+      }).concat(state?.continuation ? completedMapItems(plan, state).filter(item => state.reusedMapItems?.includes(item.id)).map(item => {
+        const output = query.include === 'data' ? cut(item.output) : undefined;
+        return {
+        nodeId: item.id, status: 'done' as const,
+        ...(state.reusedMapItems?.includes(item.id) ? { reused: true } : {}),
+        ...(output ? { output: output.value, ...(output.truncated ? { truncated: true as const } : {}) } : {}), ...times.get(item.id),
+      }; }) : []) } };
     }
     // Alpha sequence: operation ids are the nodes.
     const operations = plan && 'nodes' in plan ? plan.nodes.map(n => n.operationId) : [];
@@ -274,25 +291,74 @@ export async function cancelRun(pool: pg.Pool, scope: VerifiedScope, runId: stri
   });
 }
 
-export type RerunResult = { status: 200 | 201; body: { runId: string; acceptance: 'accepted'; rerunOf: string } }
-  | { status: 409; body: { reason: 'rerun_unavailable' } } | { status: 422; body: Record<string, unknown> } | NotFound;
+export interface RerunRequest { idempotencyKey: string; from?: 'failed'; repeatUnknown?: boolean }
+export type RerunResult = { status: 200 | 201; body: { runId: string; acceptance: 'accepted'; rerunOf: string; resumedFrom?: string[] } }
+  | { status: 409; body: { reason: 'rerun_unavailable' | 'run_not_failed' | 'child_run' | 'state_unavailable' | 'start_request_unavailable' | 'unsupported_plan' | 'outcome_unknown' | 'idempotency_conflict'; stepIds?: string[] } } | { status: 422; body: Record<string, unknown> } | NotFound;
 /** New run of the same pinned plan with the same input, labels and attributes. Authority is the caller's present scope. */
-export async function rerunRun(pool: pg.Pool, scope: VerifiedScope, runId: string, request: { idempotencyKey: string }): Promise<RerunResult> {
+export async function rerunRun(pool: pg.Pool, scope: VerifiedScope, runId: string, request: RerunRequest): Promise<RerunResult> {
   return transaction(pool, scope, async (client): Promise<RerunResult> => {
     const key = [scope.tenantId, scope.workspaceId, runId];
     // The source run's row lock serializes concurrent reruns that use the same key.
-    const run = (await client.query<{ request: StartRunRequest | null; fallback: StartRunRequest | null }>(
-      `SELECT r.request, (SELECT s.request FROM start_idempotency s WHERE (s.tenant_id,s.workspace_id,s.run_id)=(r.tenant_id,r.workspace_id,r.id)) AS fallback
+    const run = (await client.query<{ request: StartRunRequest | null; fallback: StartRunRequest | null; state: RunView; parent_id: string | null; interpreter_version: string; plan_hash: string }>(
+      `SELECT r.request,r.state,r.parent_id,r.interpreter_version,r.plan_hash, (SELECT s.request FROM start_idempotency s WHERE (s.tenant_id,s.workspace_id,s.run_id)=(r.tenant_id,r.workspace_id,r.id)) AS fallback
        FROM runs r WHERE r.tenant_id=$1 AND r.workspace_id=$2 AND r.id=$3 FOR UPDATE OF r`, key)).rows[0];
     if (!run) return notFound;
+    const options = { ...(request.from ? { from: request.from } : {}), ...(request.from && request.repeatUnknown ? { repeatUnknown: true } : {}) };
     const replay = (await client.query<{ response: { runId: string; acceptance: 'accepted'; rerunOf: string } }>('SELECT response FROM run_control_idempotency WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND action=$4 AND key=$5', [...key, 'rerun', request.idempotencyKey])).rows[0];
-    if (replay) return { status: 200, body: replay.response };
+    if (replay) {
+      const saved = replay.response as typeof replay.response & { options?: { from?: 'failed'; repeatUnknown?: boolean } };
+      if (saved.options?.from !== options.from || !!saved.options?.repeatUnknown !== !!options.repeatUnknown) return { status: 409, body: { reason: 'idempotency_conflict' } };
+      const { options: _, ...body } = saved;
+      return { status: 200, body };
+    }
+    let resume: Continuation | undefined;
+    if (request.from === 'failed') {
+      if (run.state.executionStatus !== 'terminal' || run.state.terminalOutcome !== 'failed') return { status: 409, body: { reason: 'run_not_failed' } };
+      if (run.parent_id) return { status: 409, body: { reason: 'child_run' } };
+      const plan = (await client.query<{ plan: GraphPlan }>('SELECT plan FROM pinned_plans WHERE tenant_id=$1 AND workspace_id=$2 AND hash=$3 AND interpreter_version=$4 LIMIT 1', [scope.tenantId, scope.workspaceId, run.plan_hash, 'beta-graph-v1'])).rows[0]?.plan;
+      if (run.interpreter_version !== 'beta-graph-v1' || !plan || !('graph' in plan)) return { status: 409, body: { reason: 'unsupported_plan' } };
+      const state = (await client.query<{ state: GraphState }>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, graphStateId(runId)])).rows[0]?.state;
+      if (!state || !(resume = continuation(plan, state))) return { status: 409, body: { reason: 'state_unavailable' } };
+      // Descendants are engine-owned lineage, never references supplied in input.
+      // Lock them before inspecting their task outcomes, so a late completion cannot
+      // race the decision to repeat a child from its beginning.
+      const descendants = (await client.query<{ id: string }>(`WITH RECURSIVE tree AS (
+        SELECT id FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND parent_id=$3 AND parent_operation_id=ANY($4::text[])
+        UNION ALL SELECT r.id FROM runs r JOIN tree t ON r.parent_id=t.id WHERE r.tenant_id=$1 AND r.workspace_id=$2
+      ) SELECT r.id FROM runs r JOIN tree t ON r.id=t.id WHERE r.tenant_id=$1 AND r.workspace_id=$2 ORDER BY r.id FOR UPDATE OF r`, [...key, resume.resumedFrom.map(id => state.activations[id]?.phase === 'subflow' ? state.activations[id]?.operationId : undefined).filter(Boolean)])).rows;
+      const unknown = new Set<string>();
+      const states = (await client.query<{ run_id: string; state: GraphState }>(`SELECT run_id,state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=ANY($3::text[]) AND state ? 'activations'`, [scope.tenantId, scope.workspaceId, [runId, ...descendants.map(d => d.id)]])).rows;
+      for (const row of states) for (const a of Object.values(row.state.activations)) {
+        if (row.run_id === runId && !resume.resumedFrom.includes(a.id)) continue;
+        const error = a.error ?? ((row.state.error?.nodeId === a.id || (row.state.error?.nodeId === a.parent && row.state.error?.index === a.mapIndex)) ? row.state.error : undefined);
+        const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+        if (['AMBIGUOUS_INVOKE', 'LEASE_EXPIRED', 'TASK_TIMEOUT'].includes(String(code))) unknown.add(a.id);
+        // node.started is already a begun step, even if a worker never recorded
+        // begin-invoke. A cut-off leaf has no result; a retry wait, by contrast,
+        // follows a known failed attempt. Containers and unvisited branches have
+        // no operation and are not external outcomes of their own.
+        if (a.aborted && a.operationId && a.phase !== 'retry' && !error) unknown.add(a.id);
+      }
+      const tasks = (await client.query<{ run_id: string; operation_id: string; state: Occurrence }>(`SELECT n.run_id,COALESCE(t.operation_id,n.id) AS operation_id,n.state
+        FROM node_occurrences n LEFT JOIN tasks t ON (t.tenant_id,t.workspace_id,t.run_id,t.id)=(n.tenant_id,n.workspace_id,n.run_id,n.id)
+        WHERE n.tenant_id=$1 AND n.workspace_id=$2 AND n.run_id=ANY($3::text[])
+        AND (n.state->>'status'='ready' OR n.state->'result'->'error'->>'code' IN ('AMBIGUOUS_INVOKE','LEASE_EXPIRED','TASK_TIMEOUT'))`, [scope.tenantId, scope.workspaceId, [runId, ...descendants.map(d => d.id)]])).rows;
+      for (const task of tasks) {
+        // Alpha child occurrences have no graph node id. They still represent
+        // effects that a restarted child would repeat from its beginning.
+        if (task.run_id !== runId) unknown.add(task.state.graphNodeId ?? task.operation_id);
+        else if (task.state.graphNodeId && resume.resumedFrom.includes(task.state.graphNodeId)) unknown.add(task.state.graphNodeId);
+      }
+      if (unknown.size && !request.repeatUnknown) return { status: 409, body: { reason: 'outcome_unknown', stepIds: [...unknown].sort() } };
+    }
     const original = run.request ?? run.fallback;
-    if (!original) return { status: 409, body: { reason: 'rerun_unavailable' } };
-    const started = await createRun(pool, scope, { ...original, idempotencyKey: request.idempotencyKey }, runId, client);
+    if (!original) return { status: 409, body: { reason: request.from ? 'start_request_unavailable' : 'rerun_unavailable' } };
+    if (request.from && original.compiledPlanHash !== run.plan_hash) return { status: 409, body: { reason: 'unsupported_plan' } };
+    const started = await createRun(pool, scope, { ...original, idempotencyKey: request.idempotencyKey }, runId, client, undefined, resume);
+    if (request.from && started.status !== 201 && started.status !== 200) return { status: 409, body: { reason: 'unsupported_plan' } };
     if (started.status !== 201 && started.status !== 200) return started.status === 422 ? { status: 422, body: started.body } : { status: 409, body: { reason: 'rerun_unavailable' } };
-    const body = { runId: started.body.runId, acceptance: 'accepted' as const, rerunOf: runId };
-    await client.query('INSERT INTO run_control_idempotency (tenant_id,workspace_id,run_id,action,key,status,response) VALUES ($1,$2,$3,$4,$5,$6,$7)', [...key, 'rerun', request.idempotencyKey, 201, JSON.stringify(body)]);
+    const body = { runId: started.body.runId, acceptance: 'accepted' as const, rerunOf: runId, ...(resume ? { resumedFrom: resume.resumedFrom } : {}) };
+    await client.query('INSERT INTO run_control_idempotency (tenant_id,workspace_id,run_id,action,key,status,response) VALUES ($1,$2,$3,$4,$5,$6,$7)', [...key, 'rerun', request.idempotencyKey, 201, JSON.stringify({ ...body, ...(Object.keys(options).length ? { options } : {}) })]);
     return { status: 201, body };
   });
 }

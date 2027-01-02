@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from 'node:crypto';
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import SwaggerParser from "@apidevtools/swagger-parser";
@@ -92,5 +93,27 @@ test("sub-flow parent and child links match the published OpenAPI", () => {
   for (const name of ["RunNode", "RunNodes", "ChildRunLink", "ParentRunLink"]) {
     const documented = JSON.parse(JSON.stringify(doc.components.schemas[name]).replaceAll("#/components/schemas/", "#/definitions/"));
     assert.deepEqual(documented, schema.definitions[name]);
+  }
+});
+
+
+test("failed continuation has closed options, lineage and stable refusals", () => {
+  assert.ok(valid("RerunRequest", { idempotencyKey: "k", from: "failed", repeatUnknown: true }));
+  for (const bad of [{from:"selected"}, {repeatUnknown:"true"}, {input:{}}, {definitionVersion:"2"}])
+    assert.equal(valid("RerunRequest", {idempotencyKey:"k", ...bad}), false);
+  assert.ok(valid("RerunReceipt", {runId:"new", acceptance:"accepted", rerunOf:"old", resumedFrom:["b"]}));
+  assert.ok(valid("RunNode", {nodeId:"a", status:"done", reused:true, output:42, truncated:true}));
+  for (const reason of ["run_not_failed", "child_run", "state_unavailable", "start_request_unavailable", "unsupported_plan", "idempotency_conflict"])
+    assert.ok(valid("RerunUnavailable", {reason}));
+  assert.ok(valid("RerunUnavailable", {reason:"outcome_unknown", stepIds:["b"]}));
+});
+
+
+test("failed continuation contract and generated types match the extension manifest", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../../contracts/engine-run-controls-v1/failed-continuation-manifest.json", import.meta.url), "utf8"));
+  assert.equal(manifest.extension, "failed-continuation");
+  for (const [path, hash] of Object.entries(manifest.files)) {
+    const bytes = readFileSync(new URL(`../../${path}`, import.meta.url));
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), hash, path);
   }
 });

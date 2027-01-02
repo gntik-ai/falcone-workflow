@@ -7,6 +7,8 @@ export type CancelRunRequest = {
 
 export type RerunRequest = {
   "idempotencyKey": string;
+  "from"?: "failed";
+  "repeatUnknown"?: boolean;
 };
 
 export type CancelReceipt = {
@@ -26,10 +28,12 @@ export type RerunReceipt = {
   "runId": string;
   "acceptance": "accepted";
   "rerunOf": string;
+  "resumedFrom"?: Array<string>;
 };
 
 export type RerunUnavailable = {
-  "reason": "rerun_unavailable";
+  "reason": "rerun_unavailable" | "run_not_failed" | "child_run" | "state_unavailable" | "start_request_unavailable" | "unsupported_plan" | "outcome_unknown" | "idempotency_conflict";
+  "stepIds"?: Array<string>;
 };
 
 export type RunSummary = {
@@ -55,6 +59,7 @@ export type RunEvent = {
   "nodeId"?: string;
   "attempt"?: number;
   "truncated"?: true;
+  "reused"?: boolean;
   [key: string]: unknown;
 };
 
@@ -73,6 +78,9 @@ export type RunNode = {
   "decision"?: ApprovalDecision;
   "output"?: unknown;
   "children"?: Array<ChildRunLink>;
+  "reused"?: boolean;
+  "error"?: unknown;
+  "truncated"?: true;
 };
 
 export type RunNodes = {
@@ -130,6 +138,11 @@ export type ParentRunLink = {
   "runId": string;
   "nodeId": string;
   "index"?: number;
+};
+
+export type RunLineage = {
+  "rerunOf"?: string;
+  "resumedFrom"?: Array<string>;
 };
 
 export interface RunOperations {
