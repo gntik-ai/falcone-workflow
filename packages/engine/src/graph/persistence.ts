@@ -19,15 +19,16 @@ export async function saveGraph(client: pg.PoolClient, scope: VerifiedScope, run
   // Preserve legacy map-only fail-fast marking unless run lifecycle controls are active.
   const abortedNodes = Object.values(state.activations).filter(a => a.aborted && (a.mapIndex !== undefined || state.runDeadline !== undefined || state.failureStarted)).map(a => a.id);
   if (abortedNodes.length) await client.query(`UPDATE node_occurrences SET state=state || '{"cancelRequested":true}'::jsonb
-    WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND state->>'graphNodeId'=ANY($4::text[]) AND state->>'status'='ready'`,
+    WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND state->>'graphNodeId'=ANY($4::text[]) AND state->>'status'='ready' AND state->>'cancelRequested' IS DISTINCT FROM 'true'`,
     [scope.tenantId, scope.workspaceId, runId, abortedNodes]);
   if (state.abandoned?.length) await client.query(`UPDATE node_occurrences SET state=state || '{"cancelRequested":true}'::jsonb
     WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=ANY($4::text[]) AND state->>'status'='ready'`,
     [scope.tenantId, scope.workspaceId, runId, state.abandoned.map(operationId => JSON.stringify([runId, operationId]))]);
   // A notice never outlives its approval. Keep the lease identity for authenticated late reports.
   const noticeOperations = state.status === 'running' ? Object.values(state.activations).filter(a => !a.done).flatMap(a => a.notices?.closed ? [] : a.notices?.attempts.filter(n => n.status === 'pending').map(n => n.operationId) ?? []) : [];
-  await client.query(`UPDATE node_occurrences SET state=state || '{"cancelRequested":true}'::jsonb
+  if (Object.values(state.activations).some(a => a.notices)) await client.query(`UPDATE node_occurrences SET state=state || '{"cancelRequested":true}'::jsonb
     WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND state->>'notice'='true'
+    AND state->>'status'='ready' AND state->>'cancelRequested' IS DISTINCT FROM 'true'
     AND NOT (id=ANY($4::text[]))`, [scope.tenantId,scope.workspaceId,runId,noticeOperations.map(id => JSON.stringify([runId,id]))]);
   // Retire deadlines from completed nodes/attempts, keeping the all-attempt deadline.
   const live = Object.values(state.activations).filter(a => !a.done);
