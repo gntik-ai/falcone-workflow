@@ -1,3 +1,5 @@
+import { checkMessageRequest } from '../runs/message-request.js';
+import { postMessage } from '../runs/messages.js';
 import { decideNode } from '../runs/decision.js';
 import type pg from 'pg';
 import { createTaskApi } from '../tasks/api.js';
@@ -14,7 +16,7 @@ export interface ApiRequest {
   /** Aborted when the engine stops or the caller disconnects; only waiting reads observe it. */
   signal?: AbortSignal;
 }
-export interface ApiResponse { status: number; body: unknown }
+export interface ApiResponse { status: number; body: unknown; headers?: Record<string,string> }
 export type ContractValidator = (contract: 'definition' | 'run', schema: string, value: unknown) => boolean;
 /**
  * Internal v1 transport handler. The host supplies administrator-approved service
@@ -47,11 +49,12 @@ export function createEngineApi<Context>(pool: pg.Pool, options: {
     try { segments = pathname.split('/').map(decodeURIComponent); }
     catch { return { status: 400, body: { reason: 'invalid_request' } }; }
     const readsWithQuery = request.method === 'GET' && ((segments.length === 2 && segments[1] === 'runs') ||
+      (segments.length === 3 && segments[1] === 'runs') ||
       (segments.length === 4 && segments[1] === 'runs' && ['events', 'nodes'].includes(segments[3]!)));
     let query: Record<string, string> | undefined = {};
     if (mark >= 0) {
       if (!readsWithQuery) return { status: 400, body: { reason: 'invalid_request' } };
-      query = parseQuery(request.path.slice(mark + 1), segments[3] === 'events' ? ['after', 'limit', 'wait', 'include'] : segments[3] === 'nodes' ? ['include'] : ['flowRef', 'status', 'limit', 'cursor', 'startedAfter', 'startedBefore']);
+      query = parseQuery(request.path.slice(mark + 1), segments[3] === 'events' ? ['after', 'limit', 'wait', 'include'] : (segments[3] === 'nodes' || segments.length === 3) ? ['include'] : ['flowRef', 'status', 'limit', 'cursor', 'startedAfter', 'startedBefore']);
       if (!query) return { status: 400, body: { reason: 'invalid_request' } };
     }
     const runRoute = segments.length === 4 && segments[1] === 'runs' && !!segments[2] ? segments[3] : undefined;
@@ -59,7 +62,13 @@ export function createEngineApi<Context>(pool: pg.Pool, options: {
     let result: ApiResponse;
     let contract: 'definition' | 'run';
     let schema: string;
-    if (request.method === 'POST' && request.path === '/definitions') {
+    if (request.method === 'POST' && request.path === '/messages') {
+      const checked = checkMessageRequest(request.body);
+      if (!checked || !options.valid('run','MessageRequest',request.body)) return {status:400,body:{reason:'invalid_request'}};
+      const accepted = await postMessage(pool,scope,checked);
+      result = {status:accepted.status,body:accepted.body,...('retryAfter' in accepted ? {headers:{'Retry-After':String(accepted.retryAfter)}} : {})};
+      contract = 'run'; schema = accepted.status === 202 ? 'MessageReceipt' : accepted.status === 409 ? 'IdempotencyConflict' : accepted.status === 429 ? 'MessageCapacity' : 'MessageBusy';
+    } else if (request.method === 'POST' && request.path === '/definitions') {
       result = await publishDefinition(pool, scope, request.body);
       contract = 'definition'; schema = result.status < 300 ? 'Publication' : 'Refusal';
     } else if (request.method === 'GET' && segments.length === 5 && segments[1] === 'definitions' && segments[3] === 'plans') {
@@ -76,7 +85,8 @@ export function createEngineApi<Context>(pool: pg.Pool, options: {
       contract = 'run'; schema = result.status < 300 ? 'RunReceipt' : result.status === 409 ? 'IdempotencyConflict' :
         (result.body as { reason: string }).reason === 'start_expired' ? 'DeadlineStartRejection' : 'StartRejection';
     } else if (request.method === 'GET' && segments.length === 3 && segments[1] === 'runs' && segments[2]) {
-      result = await getRun(pool, scope, segments[2]);
+      if (query.include !== undefined && query.include !== 'data') return {status:400,body:{reason:'invalid_request'}};
+      result = await getRun(pool, scope, segments[2], query.include === 'data');
       contract = 'run'; schema = result.status === 200 ? 'RunView' : 'RunNotFound';
     } else if (request.method === 'GET' && segments.length === 2 && segments[1] === 'runs') {
       result = await listRuns(pool, scope, { ...query, ...(query.status === undefined ? {} : { status: new URLSearchParams(request.path.slice(mark + 1)).getAll('status') }) });
@@ -133,7 +143,7 @@ export function createHttpTransport(dispatch: (request: ApiRequest, context: imp
     if (stopping?.aborted) stop();
     response.on('close', () => { stopping?.removeEventListener('abort', stop); gone.abort(); });
     response.setHeader('content-type', 'application/json');
-    const send = (result: ApiResponse) => { response.statusCode = result.status; response.end(JSON.stringify(result.body)); };
+    const send = (result: ApiResponse) => { response.statusCode = result.status; for (const [name,value] of Object.entries(result.headers ?? {})) response.setHeader(name,value); response.end(JSON.stringify(result.body)); };
     try {
       let body: unknown;
       if (request.method === 'POST') {
@@ -143,7 +153,7 @@ export function createHttpTransport(dispatch: (request: ApiRequest, context: imp
         const chunks: Buffer[] = []; let size = 0;
         for await (const chunk of request) {
           const bytes = Buffer.from(chunk); size += bytes.length;
-          if (size > (request.url === '/worker/complete' ? 16 : 1) * 1024 * 1024) { send({ status: 413, body: { reason: 'invalid_request' } }); return; }
+          if (size > (request.url === '/worker/complete' ? 16 : 1) * 1024 * 1024) { send({ status: request.url === '/messages' ? 400 : 413, body: { reason: 'invalid_request' } }); return; }
           chunks.push(bytes);
         }
         try { body = parseJson(Buffer.concat(chunks).toString('utf8')); }

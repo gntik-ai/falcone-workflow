@@ -13,6 +13,7 @@ export type Node = { id: string; name?: string; description?: string } & (
   { type: 'task'; taskType: typeof TASK_TYPES[number]; input?: unknown; retryPolicy?: RetryPolicy; next?: string; onError?: ErrorEdge } |
   { type: 'map'; collection: string; maxItems: number; maxConcurrency: number; failurePolicy: { mode: 'fail-fast' | 'continue' }; body: Extract<Node, {type: 'task'}> | Extract<Node, {type: 'sub-flow'}>; next?: string; onError?: ErrorEdge } |
   { type: 'approval'; form?: ApprovalField[]; notices?: ApprovalNotices; next?: string; timeout?: string; onTimeout?: 'fail' | 'reject'; onError?: ErrorEdge } |
+  { type: 'message-wait'; message: string; key: string; timeout: string; onTimeout?: 'fail' | 'continue'; next?: string; onError?: ErrorEdge } |
   { type: 'wait'; duration: string; next?: string } |
   { type: 'sequence'; steps: string[]; next?: string } |
   { type: 'branch'; arms: { when: string; next: string }[]; default?: string } |
@@ -25,7 +26,7 @@ export interface RetryPolicy {
   nonRetryableErrors?: string[]; retryAmbiguous?: boolean;
   timeouts?: { startToClose?: string; scheduleToClose?: string; heartbeat?: string };
 }
-export type TimerKind = 'notice' | 'noticeAttempt' | 'child' | 'runTimeout' | 'failureTimeout' | 'approval' | 'wait' | 'retry' | 'scheduleToClose' | 'startToClose' | 'heartbeat' | 'lease';
+export type TimerKind = 'notice' | 'noticeAttempt' | 'child' | 'runTimeout' | 'failureTimeout' | 'approval' | 'message' | 'wait' | 'retry' | 'scheduleToClose' | 'startToClose' | 'heartbeat' | 'lease';
 export interface GraphTimer { nodeId: string; operationId: string; kind: TimerKind; token?: string }
 export interface Activation {
   /** A closed activation copied into a continuation, never dispatched again. */
@@ -35,12 +36,13 @@ export interface Activation {
   id: string; chainId: string; parent: string | null; pending: string[]; remaining: string[];
   output?: unknown; done: boolean;
   notices?: ApprovalNoticeState;
+  message?: { message: string; key: string };
   map?: { collection: unknown[]; cursor: number; items: unknown[] };
   mapIndex?: number;
   task?: Extract<Command, {kind: 'start_task'}>;
   /** Pinned child and its input, evaluated once when the sub-flow step starts. */
   child?: ChildPlan & { input: Record<string, unknown> };
-  attempt?: number; operationId?: string; phase?: 'approval' | 'subflow' | 'task' | 'wait' | 'retry'; nextAt?: number;
+  attempt?: number; operationId?: string; phase?: 'message' | 'approval' | 'subflow' | 'task' | 'wait' | 'retry'; nextAt?: number;
   scheduledAt?: number; scheduleOperationId?: string; deadline?: number;
   /** Closed by a failure elsewhere or by cancellation, never completed. */
   aborted?: boolean;

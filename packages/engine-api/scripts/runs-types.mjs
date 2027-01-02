@@ -3,7 +3,7 @@ import SwaggerParser from '@apidevtools/swagger-parser';
 import { parse } from 'yaml';
 
 const root = new URL('../', import.meta.url);
-for (const basename of ['runs', 'run-controls']) {
+for (const basename of ['runs', 'run-controls', 'messages']) {
 const document = parse(await readFile(new URL(`openapi/${basename}.yaml`, root), 'utf8'));
 await SwaggerParser.validate(structuredClone(document), { resolve: { external: false } });
 // Deliberately support only the schema vocabulary used by this contract. New

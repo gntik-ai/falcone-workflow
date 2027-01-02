@@ -139,3 +139,12 @@ test('approval notice events and counters match the published contract', () => {
   assert.equal(valid('RunNode',{nodeId:'a',status:'waiting',remindersSent:11}),false);
   assert.equal(valid('RunEvent',{sequence:1,kind:'notice.sent',noticeKind:'invented'}),false);
 });
+
+test("message wait node metadata has the same bounds in OpenAPI and JSON schema", () => {
+  for (const name of ["message", "key"]) assert.deepEqual(doc.components.schemas.RunNode.properties[name], schema.definitions.RunNode.properties[name]);
+  const node = {nodeId:"m",status:"waiting",message:"order.ready",key:"order-1"};
+  assert.ok(valid("RunNode",node));
+  for (const change of [{message:"Bad"},{message:""},{key:""},{key:"x".repeat(201)},{payload:{secret:true}}]) {
+    assert.equal(valid("RunNode",{...node,...change}),false);
+  }
+});

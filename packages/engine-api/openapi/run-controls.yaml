@@ -914,6 +914,17 @@
           "nextReminderAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "message": {
+            "type": "string",
+            "pattern": "^[a-z0-9._-]{1,100}$",
+            "description": "Fixed message name of this activated message wait."
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Message correlation key evaluated once when this wait starts."
           }
         }
       },

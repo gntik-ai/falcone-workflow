@@ -1,3 +1,4 @@
+import { MESSAGE_NAME } from '../runs/message-request.js';
 import { invalidApprovalNotices } from './approval-notices.js';
 import { invalidApprovalForm } from './approval-form.js';
 import { duration, MAX_DURATION_MS } from './duration.js';
@@ -47,6 +48,7 @@ export function validateGraph(raw: unknown): Graph {
         try { checkTemplates(node.input); } catch { fail(node.id); }
         break;
       case 'map':
+        if (object(node.body) && (node.body as {type: string}).type === 'message-wait') fail(`${node.id}.body`);
         if (!only(node, [...shared, 'collection', 'maxItems', 'maxConcurrency', 'failurePolicy', 'body', 'next', 'onError']) || !chain(node) || !text(node.collection) || !Number.isInteger(node.maxItems) || node.maxItems < 1 || node.maxItems > 200 || !Number.isInteger(node.maxConcurrency) || node.maxConcurrency < 1 || node.maxConcurrency > 10 || !object(node.failurePolicy) || !only(node.failurePolicy, ['mode']) || !['fail-fast', 'continue'].includes(node.failurePolicy.mode) || !object(node.body) || !['task', 'sub-flow'].includes(node.body.type) || node.body.next !== undefined || node.body.onError !== undefined) fail(node.id);
         try { checkExpression(node.collection.startsWith('${') ? node.collection.slice(2, -1) : node.collection); validateGraph({ nodes: [node.body] }); } catch { fail(node.id); }
         break;
@@ -59,6 +61,10 @@ export function validateGraph(raw: unknown): Graph {
         if (node.form !== undefined) { const path = invalidApprovalForm(node.form); if (path) fail(`${node.id}.${path}`); }
         if (!only(node, [...shared, 'next', 'timeout', 'onTimeout', 'onError', 'form', 'notices']) || !chain(node) || (node.onTimeout !== undefined && !['fail','reject'].includes(node.onTimeout))) fail(node.id);
         try { if (node.timeout !== undefined) duration(node.timeout); } catch { fail(node.id); }
+        break;
+      case 'message-wait':
+        if (!only(node, [...shared, 'message', 'key', 'timeout', 'onTimeout', 'next', 'onError']) || !chain(node) || typeof node.message !== 'string' || !MESSAGE_NAME.test(node.message) || !text(node.key) || (node.onTimeout !== undefined && !['fail','continue'].includes(node.onTimeout))) fail(node.id);
+        try { duration(node.timeout, MAX_DURATION_MS); checkExpression(node.key.startsWith('${') && node.key.endsWith('}') ? node.key.slice(2, -1) : node.key); } catch { fail(node.id); }
         break;
       case 'wait':
         if (!only(node, [...shared, 'duration', 'next']) || !text(node.duration) || !chain(node)) fail(node.id);

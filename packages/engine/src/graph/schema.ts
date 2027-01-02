@@ -65,3 +65,13 @@ export const runLifecycleSchema = (taskSchema: {properties: Record<string, unkno
   timeout: {type:'string'},
   onFailure: {...taskSchema,properties:{...taskSchema.properties,next:false,onError:false}},
 });
+
+/** Message keys are expressions; their bounded text result is pinned on activation. */
+export const messageWaitSchema = {
+  type:'object',additionalProperties:false,required:['id','type','message','key','timeout'],
+  properties: {
+    id:{type:'string',minLength:1},type:{const:'message-wait'},name:{type:'string'},description:{type:'string'},
+    message:{type:'string',pattern:'^[a-z0-9._-]{1,100}$'},key:{type:'string',minLength:1},timeout:{type:'string',minLength:1},
+    onTimeout:{enum:['fail','continue']},next:{type:'string',minLength:1},onError:onErrorSchema,
+  },
+};

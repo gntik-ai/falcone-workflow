@@ -123,6 +123,8 @@ test('RC1 restore: finished history, waiting work, ambiguity, isolation and insp
             await restored.query(`ALTER POLICY timer_discovery ON timers TO ${h.owner}`);
             await restored.query(`ALTER POLICY metrics_discovery ON runs TO ${h.owner}`);
             await restored.query(`ALTER POLICY metrics_discovery ON node_occurrences TO ${h.owner}`);
+            await restored.query(`ALTER POLICY message_expiry_discovery ON workflow_messages TO ${h.owner}`);
+            await restored.query(`ALTER POLICY message_receipt_expiry_discovery ON message_idempotency TO ${h.owner}`);
           }
           finally { await restored.end(); }
         } finally {
@@ -136,6 +138,8 @@ test('RC1 restore: finished history, waiting work, ambiguity, isolation and insp
         await p.query(`ALTER POLICY timer_discovery ON timers TO ${h.owner}`);
         await p.query(`ALTER POLICY metrics_discovery ON runs TO ${h.owner}`);
         await p.query(`ALTER POLICY metrics_discovery ON node_occurrences TO ${h.owner}`);
+        await p.query(`ALTER POLICY message_expiry_discovery ON workflow_messages TO ${h.owner}`);
+        await p.query(`ALTER POLICY message_receipt_expiry_discovery ON message_idempotency TO ${h.owner}`);
         await p.query(`REVOKE TEMPORARY ON DATABASE ${h.database} FROM PUBLIC`);
         await p.query(`GRANT USAGE ON SCHEMA public TO ${h.runtime}`);
         for (const r of sourceRights.filter(r => r.allowed)) await p.query(`GRANT ${r.privilege} ON TABLE public."${r.relname}" TO ${h.runtime}`);

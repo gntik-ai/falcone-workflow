@@ -1,0 +1,164 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:falcone:ctr-engine-messages:v1",
+  "definitions": {
+    "MessageRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "idempotencyKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "message": {
+          "type": "string",
+          "pattern": "^[a-z0-9._-]{1,100}$"
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "flowRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "payload": {
+          "description": "JSON payload, at most 256 KiB when encoded as UTF-8 JSON and 64 nested objects or arrays counting the root. Invalid Unicode and NUL are refused."
+        }
+      },
+      "required": [
+        "idempotencyKey",
+        "message",
+        "key",
+        "payload"
+      ]
+    },
+    "MessageReceipt": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "messageId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "delivered": {
+              "type": "boolean",
+              "enum": [
+                false
+              ]
+            }
+          },
+          "required": [
+            "messageId",
+            "delivered"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "messageId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "delivered": {
+              "type": "boolean",
+              "enum": [
+                true
+              ]
+            },
+            "runId": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "messageId",
+            "delivered",
+            "runId"
+          ]
+        }
+      ]
+    },
+    "MessageConflict": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "idempotency_conflict"
+          ]
+        }
+      },
+      "required": [
+        "reason"
+      ]
+    },
+    "MessageCapacity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "message_capacity"
+          ]
+        }
+      },
+      "required": [
+        "reason"
+      ]
+    },
+    "MessageBusy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "message_busy"
+          ]
+        }
+      },
+      "required": [
+        "reason"
+      ]
+    },
+    "MessageInvalid": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "invalid_request"
+          ]
+        }
+      },
+      "required": [
+        "reason"
+      ]
+    },
+    "MessageIdentityRequired": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "identity_required"
+          ]
+        }
+      },
+      "required": [
+        "reason"
+      ]
+    }
+  }
+}

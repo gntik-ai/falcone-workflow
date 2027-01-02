@@ -199,10 +199,12 @@ start-to-close timers; its all-attempt schedule-to-close deadline is retained.
 The deployed engine discovers due workspaces every second through
 `due_graph_timer_scopes()`. Migration 007 grants only the runtime role access to
 this fixed, argument-free security-definer function. Its unprivileged migration
-owner has a SELECT-only timer policy; all tables retain forced RLS, and runtime
+owner has SELECT-only discovery policies; all tables retain forced RLS, and runtime
 queries still see only their transaction scope. Discovery returns only distinct
 tenant/workspace pairs, with no run identifiers, payloads or counts. The function
-pins its search path and qualifies its table reference.
+pins its search path and qualifies its table references. Migration 012 also
+discovers expired message inbox entries and acceptance receipts. Each discovered
+workspace first receives scoped inbox cleanup, even if it has no open runs.
 
 Each workspace gets at most ten timers per polling turn. A full turn starts the
 next round immediately; only drained rounds sleep for one second. The engine uses
@@ -396,7 +398,7 @@ ones; cancel them before rolling back.
 
 ## When a step fails: `onError` (RC 2, non-production)
 
-`task`, `sub-flow`, `map` and `approval` steps take an optional
+`task`, `sub-flow`, `map`, `approval` and `message-wait` steps take an optional
 `"onError": { "next": "<node id>" }`. When such a step has failed for good, the
 run does not fail: the step ends as failed and its chain continues at
 `onError.next` instead of `next`. Branches running in parallel are not disturbed.
@@ -443,7 +445,7 @@ expressions; it stays in the history as before.
 `OUTPUT_TOO_LARGE`); an invalid expression in the step's input or a map's
 collection; `SUB_FLOW_FAILED`, also when the child was cancelled directly;
 `MAP_COLLECTION_NOT_LIST`, `MAP_MAX_ITEMS_EXCEEDED` and a fail-fast map; and
-`APPROVAL_TIMEOUT` with `onTimeout: "fail"`. A `continue` map keeps its item
+`APPROVAL_TIMEOUT` or `MESSAGE_TIMEOUT` with `onTimeout: "fail"`. A `continue` map keeps its item
 errors in its result, as before. A caught fail-fast map cancels its other items:
 their tasks are not handed out again, their results are stale and their child
 runs are cancelled.
@@ -528,3 +530,31 @@ no notice input or decision values. Notice results and worker error text are
 never copied into workflow state, run events or logs. Notices do not participate
 in run completion. Authorization, escalation, lifecycle outbox events and a
 versioned approval response schema remain in #272/#315.
+
+## Message waits (RC 2, non-production)
+
+A `message-wait` step accepts `id`, `type`, optional `name`, `message`, `key`,
+required `timeout`, optional `onTimeout`, `next` and `onError`.
+`message` is fixed text matching `[a-z0-9._-]{1,100}`. `key` is a CEL
+expression evaluated once when the step starts, producing text of 1–200
+characters. A fixed text key must be quoted inside the expression. A bad key
+fails with `INVALID_EXPRESSION`, without exposing its value.
+
+```json
+{
+  "id": "answer", "type": "message-wait", "name": "Wait for order answer",
+  "message": "order.ready", "key": "\"order-42\"", "timeout": "P1D",
+  "onTimeout": "fail", "next": "finish", "onError": { "next": "recover" }
+}
+```
+
+The required duration is at most 30 days. `onTimeout` defaults to `fail`
+(`MESSAGE_TIMEOUT`, catchable by `onError`); `continue` produces
+`{received: false, payload: null, receivedAt: null}`. Receipt produces
+`{received: true, payload, receivedAt}`. Payload is exposed only with
+`include=data`. The node list shows `waiting`, message and key while waiting.
+
+Message waits work in sequences, parallel branches, branches and sub-flows.
+Publication refuses a message wait as a map body, naming its path. Cancellation,
+a run timeout or an uncaught run failure ends the wait. Reruns wait anew unless
+continuing from failed reuses a completed step's result.

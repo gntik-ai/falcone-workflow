@@ -64,7 +64,9 @@ applicable wait kind; multiple waits of the same kind count that run once.
 | `lease_expiries_total` | counter | `task_type` | Expired leases processed by a timer or reclaimed by a claim. A rising rate merits inspection of worker health. |
 | `retries_total` | counter | `task_type` | Committed retry pauses scheduled for activities. A rising rate merits inspection of downstream errors. |
 | `running_activities` | gauge | `task_type` | Ready activities holding an unexpired lease, including reserved claims before invocation. Sustained saturation or a sudden drop merits inspection. |
-| `waiting_runs` | gauge | `wait_kind` | Distinct active runs with a live timer wait, approval, retry pause or sub-flow wait. Unexpected accumulation merits inspection; long waits can be intentional. |
+| `messages_kept_total` | counter | none | Messages durably kept until a matching wait starts. |
+| `messages_expired_total` | counter | none | Kept messages removed after their 24-hour retention deadline. |
+| `waiting_runs` | gauge | `wait_kind` | Distinct active runs with a live timer wait, approval, message wait (`signal`), retry pause or sub-flow wait. Unexpected accumulation merits inspection; long waits can be intentional. |
 | `database_contention_total` | counter | `operation` | Observed SQL serialization failures, deadlocks and lock-unavailable failures at the transaction boundary. A rising rate merits inspection; each failed attempt counts once. |
 | `database_unavailable` | gauge | `process_role` | `engine=1` when the totals read fails or exceeds two seconds, `0` after a successful read. Other role series are reserved at zero here. A value of 1 merits inspection. |
 | `metrics_age_seconds` | gauge | none | Seconds since the last successful totals read; `+Inf` until the first success. More than a scrape interval plus 15 seconds merits inspection. |

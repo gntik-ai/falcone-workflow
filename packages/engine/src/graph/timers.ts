@@ -1,3 +1,4 @@
+import { expireMessageInbox, lockMessageWorkspace } from '../runs/message-inbox.js';
 import { duration } from './duration.js';
 import { afterMetricCommit, metricSavepoint } from '../metrics/commit.js';
 import { engineMetrics, metricTaskType } from '../metrics/registry.js';
@@ -16,15 +17,20 @@ import type { GraphPlan, GraphState, GraphTimer, GraphResult } from './types.js'
 function transientDatabaseFailure(error: unknown): boolean {
   const code = (error as {code?: string} | null)?.code;
   return typeof code === 'string' && (code.startsWith('08') ||
-    ['40001','40P01','57P01','57P02','57P03','ECONNRESET','ECONNREFUSED','EPIPE','ETIMEDOUT'].includes(code));
+    ['40001','40P01','55P03','57P01','57P02','57P03','ECONNRESET','ECONNREFUSED','EPIPE','ETIMEDOUT'].includes(code));
 }
 
 /** Lock ordering matches claims/completions: run, then timer. No cross-scope scan. */
 export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope, onError: (code: string) => void = () => {}, prepare = prepareGraphWorker): Promise<boolean> {
   let worker: Awaited<ReturnType<typeof prepareGraphWorker>> | undefined;
   let notification: string | undefined;
+  const resetWorker = async () => { await worker?.close(); worker = undefined; };
   try {
     const fired = await transaction(pool, scope, async client => {
+      // A rolled-back attempt may have released its worker before persistence.
+      // Worker leases and notifications belong to this attempt, not its retry.
+      await resetWorker();
+      notification = undefined;
       const run = (await client.query<{ id: string; revision: string; plan_hash: string }>(`SELECT r.id,r.revision,r.plan_hash FROM timers t
         JOIN runs r ON (t.tenant_id,t.workspace_id,t.run_id)=(r.tenant_id,r.workspace_id,r.id)
         WHERE t.tenant_id=$1 AND t.workspace_id=$2 AND t.payload IS NOT NULL AND t.due_at<=statement_timestamp() AND (t.retry_at IS NULL OR t.retry_at<=statement_timestamp())
@@ -78,7 +84,7 @@ export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope, onError:
           }
           return true;
         }
-        if (!global && !['notice','noticeAttempt','approval','wait','retry','scheduleToClose'].includes(timer.kind) && activation?.phase !== 'task') return true;
+        if (!global && !['notice','noticeAttempt','approval','message','wait','retry','scheduleToClose'].includes(timer.kind) && activation?.phase !== 'task') return true;
         const id = JSON.stringify([run.id, timer.kind === 'noticeAttempt' ? timer.operationId : activation?.operationId]);
         const occurrence = global ? undefined : (await client.query<{state: Occurrence}>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key,id])).rows[0]?.state;
         const now = await databaseNow(client);
@@ -211,6 +217,11 @@ export function startTimerLoop(pool: pg.Pool, scopeOrError?: VerifiedScope | ((c
       for (const row of scopes) {
         if (stopped) break;
         try {
+          const scope = {tenantId:row.tenant_id,workspaceId:row.workspace_id};
+          await transaction(pool, scope, async client => {
+            await lockMessageWorkspace(client, scope);
+            await expireMessageInbox(client, scope);
+          });
           for (let i=0;i<10 && !stopped;i++) {
             if (!await fireDueTimer(pool,{tenantId:row.tenant_id,workspaceId:row.workspace_id},onError)) break;
             if (i === 9) fullTurn = true;

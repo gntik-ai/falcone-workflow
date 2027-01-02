@@ -240,3 +240,87 @@ Continuations require no database migration. Before rolling back to an image tha
 predates continuation support, end or cancel open continued runs. Deployment and
 staging verification require the operator's release approval; this contract does
 not change the Falcone facade or console.
+
+## Waiting for a message (#497)
+
+The engine endpoint is **POST `/messages`**, with `Content-Type: application/json`.
+An optional `flowRef` is limited to 256 characters, including unknown flow references.
+This is the exact engine-relative path; Falcone supplies its own public routing.
+It uses the same facade-verified service identity and tenant/workspace context as
+POST `/runs`. Worker identities cannot call it. No body field establishes scope.
+
+```json
+{
+  "idempotencyKey": "order-42-ready-1",
+  "message": "order.ready",
+  "key": "order-42",
+  "flowRef": "orders",
+  "payload": {"ready": true}
+}
+```
+
+`flowRef` is optional. When present, only waits in that flow, across all versions,
+can receive the message. A sub-flow counts under its own flowRef. An unknown
+flowRef is accepted and kept without revealing whether the flow exists. Without
+flowRef, matching covers the verified workspace. The longest-waiting live step
+matching `message` and its once-evaluated `key` receives exactly one message.
+If no eligible step waits, the inbox keeps it for 24 hours; a matching wait takes
+the oldest eligible unexpired message when it starts.
+
+Answers:
+
+- 202: `{"messageId":"...","delivered":false}` when kept, or
+  `{"messageId":"...","delivered":true,"runId":"..."}` when delivered.
+- 400: `{"reason":"invalid_request"}` for invalid or oversized JSON.
+- 401: `{"reason":"identity_required"}` for an unverified identity.
+- 409: `{"reason":"idempotency_conflict"}` for a changed body under the same key.
+- 429: `{"reason":"message_capacity"}`, with HTTP `Retry-After: 60`.
+- 503: `{"reason":"message_busy"}`, with HTTP `Retry-After: 1` when repeated
+  run-lock contention prevents delivery. Retry the same body and key.
+
+`message` matches `[a-z0-9._-]{1,100}`, `key` has 1–200 characters, and
+`idempotencyKey` has 1–256 characters. The payload is JSON, at most 256 KiB of
+canonical UTF-8 JSON, with at most 64 nested arrays or objects counting the root.
+NUL and unpaired surrogates are invalid in all strings and object keys. A
+workspace can keep at most 1,000 messages and 50 MiB of payloads. Capacity or
+contention refusals reserve no idempotency key. For 30 days, the same key and body
+(including flowRef) return the first answer, even after expiry or later delivery.
+Only the hash and first answer are retained for idempotency, without payload.
+
+Delivery, graph transitions, follow-up tasks and timers commit together. Delivery
+never waits for a run lock while holding the workspace arbitration lock: it
+rolls back and retries on contention. Timeouts and delivery both lock the run;
+only one can finish the live operation. A losing message stays in the inbox.
+Expired waits and runs past their time limit cannot take a message.
+
+Successful output is `{received:true,payload,receivedAt}`. An `onTimeout:
+"continue"` output is `{received:false,payload:null,receivedAt:null}`; otherwise
+the step fails with `MESSAGE_TIMEOUT`, which its onError can catch. Node lists
+show `waiting`, message and evaluated key without `include=data`; payloads are
+shown only with `include=data` and never logged. For a message-bearing run,
+GET `/runs/{runId}` returns `output:null` by default; GET
+`/runs/{runId}?include=data` returns its output. This also covers child results
+reused from earlier run trees by continuations. The message OpenAPI extension
+publishes this query parameter and redaction behavior. Non-message runs retain their
+existing output behavior. Waits work in sequences,
+branches, parallel steps and sub-flows; publication refuses them as map bodies.
+Ordinary reruns wait anew; continuation from failed preserves received outputs.
+
+Migration 012 adds `workflow_messages`, `message_idempotency` and `message_waits`
+with forced tenant/workspace row policies. Existing definition hashes are
+unchanged. Apply the migration **before** starting the new engine image.
+The engine timer loop expires kept messages after 24 hours and idempotency
+receipts after 30 days using the database clock, including workspaces without
+open runs. Committed retention and expiry increment the label-free counters
+`falcone_workflow_messages_kept_total` and
+`falcone_workflow_messages_expired_total`.
+
+Deployment is for operator-approved staging only, after the approval forms and
+reminders change has merged. Falcone integration and staging verification follow
+separately; this change makes no production deployment claim. Before rollback,
+Falcone must stop sending messages and stop publishing and starting definitions
+with message waits, including schedules. Finish or cancel open runs containing
+this step and delete kept rows from `workflow_messages` under their verified
+workspace scopes before reverting the image: the previous engine cannot expire
+them. Keep the additive migration and payload-free idempotency receipts. The
+previous engine refuses publication of definitions containing `message-wait`.

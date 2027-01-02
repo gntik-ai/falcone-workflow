@@ -56,7 +56,7 @@ test('closed Prometheus exposition, fixed fallback and histogram buckets fit the
     }
     assert.equal(previous, values.get(`falcone_workflow_start_acknowledgement_seconds_count{outcome="${outcome}"}`));
   }
-  assert.equal(EXPORTED_METRICS.length, 11);
+  assert.equal(EXPORTED_METRICS.length, 13);
   assert.ok(maximumMetricSeriesCount() <= MAX_ENGINE_METRIC_SERIES);
 });
 
@@ -130,5 +130,18 @@ test('HTTP metrics use their own listener and continue answering on database fai
   } finally {
     await new Promise<void>(resolve => runtime.metricsServer!.close(() => resolve()));
     await new Promise<void>(resolve => runtime.server.close(() => resolve()));
+  }
+});
+
+
+test('message retention metrics are monotone counters without identity labels', () => {
+  const registry = new MetricsRegistry();
+  for (const definition of [ENGINE_METRICS.messagesKept, ENGINE_METRICS.messagesExpired]) {
+    assert.equal(definition.type, 'counter');
+    assert.deepEqual(definition.labels, []);
+    registry.add(definition, {}, 2);
+    registry.add(definition, {}, -1);
+    assert.equal(parse(registry.render(0)).get(definition.name), 2);
+    assert.throws(() => registry.add(definition, {run_id:'private'}));
   }
 });

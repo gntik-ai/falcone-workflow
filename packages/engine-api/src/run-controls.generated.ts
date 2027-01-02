@@ -86,6 +86,8 @@ export type RunNode = {
   "truncated"?: true;
   "remindersSent"?: number;
   "nextReminderAt"?: string;
+  "message"?: string;
+  "key"?: string;
 };
 
 export type RunNodes = {

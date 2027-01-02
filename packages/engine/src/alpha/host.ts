@@ -11,8 +11,8 @@ import { runtimePool } from '../persistence/index.js';
 import { startRuntime } from '../main.js';
 import { loadContractValidator } from './validator.js';
 
-/** Tables the runtime role must be able to read once migrations 001-011 are applied. */
-export const REQUIRED_RUNTIME_TABLES = ['runs', 'node_occurrences', 'tasks', 'attempts', 'run_events', 'start_idempotency', 'audit_records', 'timers', 'pinned_plans', 'execution_authorities', 'run_control_idempotency'] as const;
+/** Tables the runtime role must be able to read once migrations 001-012 are applied. */
+export const REQUIRED_RUNTIME_TABLES = ['runs', 'node_occurrences', 'tasks', 'attempts', 'run_events', 'start_idempotency', 'audit_records', 'timers', 'pinned_plans', 'execution_authorities', 'run_control_idempotency', 'workflow_messages', 'message_idempotency', 'message_waits'] as const;
 
 /** Ready only after a real round trip to PostgreSQL as the unprivileged runtime role on a migrated schema. */
 export function postgresDatabaseCheck(pool: Pick<pg.Pool, 'query'>): DatabaseCheck {
