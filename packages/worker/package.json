@@ -9,6 +9,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "pnpm --filter @falcone-workflow/engine run build && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "tsc -p tsconfig.test.json && node --test --test-concurrency=2 dist/test-build/*.test.js",
+    "test:update": "pnpm --filter @falcone-workflow/engine run build && tsc -p tsconfig.test.json && node --test --test-concurrency=1 test/update-history.test.mjs test/update-cleanup.test.mjs && node test/update.mjs",
     "start": "node dist/main.js"
   },
   "dependencies": {
