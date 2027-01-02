@@ -1,4 +1,4 @@
-import { approvalSchema, mapSchema, runLifecycleSchema, retryPolicySchema, subFlowSchema, waitSchema } from '../graph/schema.js';
+import { approvalSchema, mapSchema, onErrorSchema, runLifecycleSchema, retryPolicySchema, subFlowSchema, waitSchema } from '../graph/schema.js';
 import { TASK_TYPES } from '../graph/types.js';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -11,6 +11,7 @@ export async function loadContractValidator(contractsDir: string): Promise<Contr
   const definition = JSON.parse(readFileSync(join(contractsDir, 'engine-definition-v1/schema.json'), 'utf8'));
   definition.definitions.GraphNode.oneOf[0].properties.taskType = { enum: TASK_TYPES };
   definition.definitions.GraphNode.oneOf[0].properties.retryPolicy = retryPolicySchema;
+  definition.definitions.GraphNode.oneOf[0].properties.onError = onErrorSchema;
   definition.definitions.GraphNode.oneOf.push(waitSchema, approvalSchema, subFlowSchema, mapSchema(definition.definitions.GraphNode.oneOf[0], subFlowSchema));
   definition.definitions.Refusal.properties.reason.enum.push('unknown_plan', 'sub_flow_recursion', 'sub_flow_depth_exceeded');
   Object.assign(definition.definitions.Graph.properties, runLifecycleSchema(definition.definitions.GraphNode.oneOf[0]));

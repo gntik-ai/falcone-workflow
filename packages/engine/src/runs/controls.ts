@@ -230,11 +230,11 @@ export async function getRunNodes(pool: pg.Pool, scope: VerifiedScope, runId: st
         const activation = state && Object.hasOwn(state.activations, node.id) ? state.activations[node.id] : undefined;
         let status: NodeStatus;
         if (!activation) status = unreached;
-        else if (activation.done) status = !activation.aborted ? 'done' : failing.has(node.id) || activation.error !== undefined ? 'failed' : 'cancelled';
+        else if (activation.done) status = !activation.aborted ? (activation.error === undefined ? 'done' : 'failed') : failing.has(node.id) || activation.error !== undefined ? 'failed' : 'cancelled';
         else if (activation.phase === 'approval' || activation.phase === 'wait' || activation.phase === 'retry' || activation.phase === 'subflow') status = 'waiting';
         else if (activation.phase === 'task') status = leased.has(node.id) ? 'running' : 'ready';
         else status = 'running';
-        const decision = node.type === 'approval' && activation?.done && !activation.aborted && activation.output ? {...activation.output as Record<string,unknown>} : undefined;
+        const decision = node.type === 'approval' && activation?.done && !activation.aborted && activation.error === undefined && activation.output ? {...activation.output as Record<string,unknown>} : undefined;
         if (decision && query.include !== 'data') delete decision.comment;
         return { nodeId: node.id, status, ...(children.has(node.id) ? { children: children.get(node.id)! } : {}), ...(decision ? {decision} : {}), ...(activation?.attempt !== undefined ? { attempt: activation.attempt } : {}), ...(query.include === 'data' && node.id === plan.graph.onFailure?.id && activation?.output !== undefined ? {output:activation.output} : {}), ...times.get(node.id) };
       }) } };

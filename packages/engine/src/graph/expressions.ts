@@ -38,11 +38,19 @@ export function evaluation(cache?: WeakMap<object, unknown>): Evaluation {
   const measure = (value: unknown) => {
     const json = JSON.stringify(value);
     if (json === undefined || !Number.isFinite(typeof value === 'number' ? value : 0)) throw new Error('INVALID_EXPRESSION');
-    bytes += Buffer.byteLength(json, 'utf8');
-    if (bytes > RESULT_BYTES) throw new Error('INVALID_EXPRESSION');
+    const size = Buffer.byteLength(json, 'utf8');
+    if (bytes + size > RESULT_BYTES) throw new Error('INVALID_EXPRESSION');
+    bytes += size;
     return value;
   };
   const expression = (source: string, context: Record<string, unknown>) => measure(evaluate(source, context, cache));
+  // A result that is refused, by the budget or by its step, takes back all it charged, its parts included,
+  // so the steps after a caught error can still be evaluated. The parts stay bounded while they are evaluated.
+  const charged = (run: () => unknown, accept?: (result: unknown) => void) => {
+    const before = bytes;
+    try { const result = run(); accept?.(result); return result; }
+    catch (error) { bytes = before; throw error; }
+  };
   const visit = (value: unknown, context: Record<string, unknown>): unknown => {
     if (typeof value === 'string') {
       const tokens = parts(value);
@@ -53,5 +61,8 @@ export function evaluation(cache?: WeakMap<object, unknown>): Evaluation {
     if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, visit(v, context)]));
     return value;
   };
-  return { expression, value: (value, context) => measure(visit(value, context)) };
+  return {
+    expression: (source, context, accept) => charged(() => expression(source, context), accept),
+    value: (value, context, accept) => charged(() => measure(visit(value, context)), accept),
+  };
 }

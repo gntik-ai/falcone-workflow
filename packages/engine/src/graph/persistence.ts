@@ -19,6 +19,9 @@ export async function saveGraph(client: pg.PoolClient, scope: VerifiedScope, run
   if (abortedNodes.length) await client.query(`UPDATE node_occurrences SET state=state || '{"cancelRequested":true}'::jsonb
     WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND state->>'graphNodeId'=ANY($4::text[]) AND state->>'status'='ready'`,
     [scope.tenantId, scope.workspaceId, runId, abortedNodes]);
+  if (state.abandoned?.length) await client.query(`UPDATE node_occurrences SET state=state || '{"cancelRequested":true}'::jsonb
+    WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=ANY($4::text[]) AND state->>'status'='ready'`,
+    [scope.tenantId, scope.workspaceId, runId, state.abandoned.map(operationId => JSON.stringify([runId, operationId]))]);
   // Retire deadlines from completed nodes/attempts, keeping the all-attempt deadline.
   const live = Object.values(state.activations).filter(a => !a.done);
   await client.query(`DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND payload IS NOT NULL

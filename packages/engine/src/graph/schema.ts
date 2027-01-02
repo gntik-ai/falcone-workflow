@@ -1,4 +1,5 @@
 /** Runtime beta overlay. Immutable alpha contract files and their pins stay intact. */
+export const onErrorSchema = {type:'object',additionalProperties:false,required:['next'],properties:{next:{type:'string',minLength:1}}};
 export const retryPolicySchema = {
   type: 'object', additionalProperties: false,
   properties: {
@@ -18,13 +19,13 @@ export const waitSchema = {
   },
 };
 
-export const approvalSchema = {type:'object',additionalProperties:false,required:['id','type'],properties:{id:{type:'string',minLength:1},type:{const:'approval'},next:{type:'string',minLength:1},timeout:{type:'string',minLength:1},onTimeout:{enum:['fail','reject']},name:{type:'string'},description:{type:'string'}}};
+export const approvalSchema = {type:'object',additionalProperties:false,required:['id','type'],properties:{id:{type:'string',minLength:1},type:{const:'approval'},next:{type:'string',minLength:1},onError:onErrorSchema,timeout:{type:'string',minLength:1},onTimeout:{enum:['fail','reject']},name:{type:'string'},description:{type:'string'}}};
 
 /** The child is pinned: a run never changes version after publication. */
 export const subFlowSchema = {
   type:'object',additionalProperties:false,required:['id','type','flowRef','definitionVersion','compiledPlanHash'],
   properties: {
-    id:{type:'string',minLength:1},type:{const:'sub-flow'},name:{type:'string'},description:{type:'string'},next:{type:'string',minLength:1},
+    id:{type:'string',minLength:1},type:{const:'sub-flow'},name:{type:'string'},description:{type:'string'},next:{type:'string',minLength:1},onError:onErrorSchema,
     flowRef:{type:'string',minLength:1},definitionVersion:{type:'string',minLength:1},
     compiledPlanHash:{type:'string',pattern:'^sha256:[a-f0-9]{64}$'},input:{type:'object'},
   },
@@ -35,15 +36,15 @@ export const mapSchema = (taskSchema: object, childSchema: object) => ({
   type: 'object', additionalProperties: false,
   required: ['id', 'type', 'collection', 'maxItems', 'maxConcurrency', 'failurePolicy', 'body'],
   properties: {
-    id: {type:'string',minLength:1}, type: {const:'map'}, name:{type:'string'}, description:{type:'string'}, next:{type:'string',minLength:1},
+    id: {type:'string',minLength:1}, type: {const:'map'}, name:{type:'string'}, description:{type:'string'}, next:{type:'string',minLength:1}, onError:onErrorSchema,
     collection:{type:'string',minLength:1}, maxItems:{type:'integer',minimum:1,maximum:200}, maxConcurrency:{type:'integer',minimum:1,maximum:10},
     failurePolicy:{type:'object',additionalProperties:false,required:['mode'],properties:{mode:{enum:['fail-fast','continue']}}},
-    body: {oneOf: [taskSchema, childSchema]},
+    body: {oneOf: [taskSchema, childSchema], not: {required: ['onError']}},
   },
 });
 
 /** Run lifecycle fields extend only the runtime graph contract. */
 export const runLifecycleSchema = (taskSchema: {properties: Record<string, unknown>}) => ({
   timeout: {type:'string'},
-  onFailure: {...taskSchema,properties:{...taskSchema.properties,next:false}},
+  onFailure: {...taskSchema,properties:{...taskSchema.properties,next:false,onError:false}},
 });

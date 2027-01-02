@@ -23,7 +23,7 @@ export function validateGraph(raw: unknown): Graph {
   try { if (graph.timeout !== undefined) duration(graph.timeout, MAX_DURATION_MS); } catch { fail('timeout'); }
   if (graph.onFailure !== undefined) {
     const handler = graph.onFailure;
-    if (!object(handler) || handler.type !== 'task' || handler.next !== undefined || graph.nodes.some(n => object(n) && n.id === handler.id)) fail('onFailure');
+    if (!object(handler) || handler.type !== 'task' || handler.next !== undefined || handler.onError !== undefined || graph.nodes.some(n => object(n) && n.id === handler.id)) fail('onFailure');
     validateGraph({nodes:[handler]});
   }
   const ids = new Set<string>();
@@ -33,21 +33,23 @@ export function validateGraph(raw: unknown): Graph {
     const shared = ['id', 'type', 'name', 'description'];
     if ((node.name !== undefined && typeof node.name !== 'string') || (node.description !== undefined && typeof node.description !== 'string')) fail(node.id);
     const chain = (n: { next?: string }) => n.next === undefined || text(n.next);
+    const onError: unknown = (node as { onError?: unknown }).onError;
+    if (onError !== undefined && (!object(onError) || !only(onError, ['next']) || !text(onError.next))) fail(node.id);
     switch (node.type) {
       case 'task':
-        if (!only(node, [...shared, 'taskType', 'input', 'retryPolicy', 'next']) || !TASK_TYPES.includes(node.taskType) || !chain(node)) fail(node.id);
+        if (!only(node, [...shared, 'taskType', 'input', 'retryPolicy', 'next', 'onError']) || !TASK_TYPES.includes(node.taskType) || !chain(node)) fail(node.id);
         if (node.taskType !== 'functions.invoke' && node.input !== undefined && (!object(node.input) || Buffer.byteLength(JSON.stringify(node.input)) > 1024 * 1024)) fail(node.id);
         try { if (node.retryPolicy !== undefined) validateRetryPolicy(node.retryPolicy); checkTemplates(node.input); } catch { fail(node.id); } break;
       case 'sub-flow':
-        if (!only(node as unknown as Record<string, unknown>, [...shared, 'flowRef', 'definitionVersion', 'compiledPlanHash', 'input', 'next']) || !chain(node) || !text(node.flowRef) || !text(node.definitionVersion) || !text(node.compiledPlanHash) || !/^sha256:[a-f0-9]{64}$/.test(node.compiledPlanHash) || (node.input !== undefined && (!object(node.input) || Buffer.byteLength(JSON.stringify(node.input)) > 256 * 1024))) fail(node.id);
+        if (!only(node as unknown as Record<string, unknown>, [...shared, 'flowRef', 'definitionVersion', 'compiledPlanHash', 'input', 'next', 'onError']) || !chain(node) || !text(node.flowRef) || !text(node.definitionVersion) || !text(node.compiledPlanHash) || !/^sha256:[a-f0-9]{64}$/.test(node.compiledPlanHash) || (node.input !== undefined && (!object(node.input) || Buffer.byteLength(JSON.stringify(node.input)) > 256 * 1024))) fail(node.id);
         try { checkTemplates(node.input); } catch { fail(node.id); }
         break;
       case 'map':
-        if (!only(node, [...shared, 'collection', 'maxItems', 'maxConcurrency', 'failurePolicy', 'body', 'next']) || !chain(node) || !text(node.collection) || !Number.isInteger(node.maxItems) || node.maxItems < 1 || node.maxItems > 200 || !Number.isInteger(node.maxConcurrency) || node.maxConcurrency < 1 || node.maxConcurrency > 10 || !object(node.failurePolicy) || !only(node.failurePolicy, ['mode']) || !['fail-fast', 'continue'].includes(node.failurePolicy.mode) || !object(node.body) || !['task', 'sub-flow'].includes(node.body.type) || node.body.next !== undefined) fail(node.id);
+        if (!only(node, [...shared, 'collection', 'maxItems', 'maxConcurrency', 'failurePolicy', 'body', 'next', 'onError']) || !chain(node) || !text(node.collection) || !Number.isInteger(node.maxItems) || node.maxItems < 1 || node.maxItems > 200 || !Number.isInteger(node.maxConcurrency) || node.maxConcurrency < 1 || node.maxConcurrency > 10 || !object(node.failurePolicy) || !only(node.failurePolicy, ['mode']) || !['fail-fast', 'continue'].includes(node.failurePolicy.mode) || !object(node.body) || !['task', 'sub-flow'].includes(node.body.type) || node.body.next !== undefined || node.body.onError !== undefined) fail(node.id);
         try { checkExpression(node.collection.startsWith('${') ? node.collection.slice(2, -1) : node.collection); validateGraph({ nodes: [node.body] }); } catch { fail(node.id); }
         break;
       case 'approval':
-        if (!only(node, [...shared, 'next', 'timeout', 'onTimeout']) || !chain(node) || (node.onTimeout !== undefined && !['fail','reject'].includes(node.onTimeout))) fail(node.id);
+        if (!only(node, [...shared, 'next', 'timeout', 'onTimeout', 'onError']) || !chain(node) || (node.onTimeout !== undefined && !['fail','reject'].includes(node.onTimeout))) fail(node.id);
         try { if (node.timeout !== undefined) duration(node.timeout); } catch { fail(node.id); }
         break;
       case 'wait':
@@ -83,6 +85,8 @@ export function validateGraph(raw: unknown): Graph {
     if (node.type === 'parallel') for (const child of node.branches) append(walk(child, id), true);
     if (node.type === 'branch') for (const child of [...node.arms.map(a => a.next), ...(node.default ? [node.default] : [])]) append(walk(child, id), false);
     if ('next' in node && node.next) append(walk(node.next, id), false);
+    // The error edge is an alternative to next: it may join it, but counts for cycles and concurrent reuse.
+    if ('onError' in node && node.onError) append(walk(node.onError.next, id), false);
     active.delete(id); cache.set(id, result); return result;
   };
   walk(graph.nodes[0]!.id, graph.nodes[0]!.id);

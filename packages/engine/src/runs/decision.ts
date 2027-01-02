@@ -25,7 +25,7 @@ export async function decideNode(pool: pg.Pool, scope: DefinitionScope, runId: s
     const receiptKey = JSON.stringify([nodeId,r.idempotencyKey]);
     if (prior.decisions && Object.hasOwn(prior.decisions,receiptKey)) return {status:200,body:prior.decisions[receiptKey] as Record<string,unknown>};
     const a = Object.hasOwn(prior.activations,nodeId) ? prior.activations[nodeId] : undefined;
-    if (a?.phase === 'approval' && a.done && !a.aborted && a.output) {
+    if (a?.phase === 'approval' && a.done && !a.aborted && a.error === undefined && a.output) {
       const output = a.output as Record<string,unknown>;
       return {status:409,body:{reason:'already_decided',decidedBy:output.decidedBy,decidedAt:output.decidedAt}};
     }
@@ -49,7 +49,7 @@ export async function decideNode(pool: pg.Pool, scope: DefinitionScope, runId: s
     if (expired) {
       const timedOut = result.state.activations[nodeId]!;
       const decision = timedOut.output as Record<string,unknown> | undefined;
-      return decision && !timedOut.aborted
+      return decision && !timedOut.aborted && timedOut.error === undefined
         ? {status:409,body:{reason:'already_decided',decidedBy:decision.decidedBy,decidedAt:decision.decidedAt}}
         : {status:409,body:{reason:'not_waiting'}};
     }
