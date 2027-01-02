@@ -1,3 +1,5 @@
+import type { ApprovalNotices, ApprovalNoticeState, NoticeAction } from './approval-notices.js';
+import type { ApprovalField } from './approval-form.js';
 export const TASK_LEASE_MS = { 'functions.invoke': 60_000, 'http.request': 60_000, 'db.query': 60_000, 'storage.put': 60_000, 'storage.get': 60_000, 'events.publish': 60_000, 'email.send': 60_000, 'llm.complete': 120_000 } as const;
 export type TaskType = keyof typeof TASK_LEASE_MS;
 export const TASK_TYPES = Object.keys(TASK_LEASE_MS) as TaskType[];
@@ -10,7 +12,7 @@ export type Node = { id: string; name?: string; description?: string } & (
   ({ type: 'sub-flow'; input?: unknown; next?: string; onError?: ErrorEdge } & ChildPlan) |
   { type: 'task'; taskType: typeof TASK_TYPES[number]; input?: unknown; retryPolicy?: RetryPolicy; next?: string; onError?: ErrorEdge } |
   { type: 'map'; collection: string; maxItems: number; maxConcurrency: number; failurePolicy: { mode: 'fail-fast' | 'continue' }; body: Extract<Node, {type: 'task'}> | Extract<Node, {type: 'sub-flow'}>; next?: string; onError?: ErrorEdge } |
-  { type: 'approval'; next?: string; timeout?: string; onTimeout?: 'fail' | 'reject'; onError?: ErrorEdge } |
+  { type: 'approval'; form?: ApprovalField[]; notices?: ApprovalNotices; next?: string; timeout?: string; onTimeout?: 'fail' | 'reject'; onError?: ErrorEdge } |
   { type: 'wait'; duration: string; next?: string } |
   { type: 'sequence'; steps: string[]; next?: string } |
   { type: 'branch'; arms: { when: string; next: string }[]; default?: string } |
@@ -23,7 +25,7 @@ export interface RetryPolicy {
   nonRetryableErrors?: string[]; retryAmbiguous?: boolean;
   timeouts?: { startToClose?: string; scheduleToClose?: string; heartbeat?: string };
 }
-export type TimerKind = 'child' | 'runTimeout' | 'failureTimeout' | 'approval' | 'wait' | 'retry' | 'scheduleToClose' | 'startToClose' | 'heartbeat' | 'lease';
+export type TimerKind = 'notice' | 'noticeAttempt' | 'child' | 'runTimeout' | 'failureTimeout' | 'approval' | 'wait' | 'retry' | 'scheduleToClose' | 'startToClose' | 'heartbeat' | 'lease';
 export interface GraphTimer { nodeId: string; operationId: string; kind: TimerKind; token?: string }
 export interface Activation {
   /** A closed activation copied into a continuation, never dispatched again. */
@@ -32,6 +34,7 @@ export interface Activation {
   restart?: boolean;
   id: string; chainId: string; parent: string | null; pending: string[]; remaining: string[];
   output?: unknown; done: boolean;
+  notices?: ApprovalNoticeState;
   map?: { collection: unknown[]; cursor: number; items: unknown[] };
   mapIndex?: number;
   task?: Extract<Command, {kind: 'start_task'}>;
@@ -59,11 +62,11 @@ export interface GraphState {
   activations: Record<string, Activation>; status: 'running' | 'succeeded' | 'failed' | 'cancelled';
   output?: unknown; error?: { code: string; nodeId: string; index?: number; reason?: unknown; retryable?: boolean };
 }
-export type GraphEvent = ({ kind: 'start'; input: Record<string, unknown> } |
+export type GraphEvent = ({ kind: 'notice'; nodeId: string; action: NoticeAction } | { kind: 'start'; input: Record<string, unknown> } |
   { kind: 'resume'; containers: string[]; resumedFrom: string[] } |
   { kind: 'completed'; nodeId: string; output: unknown } | { kind: 'failed'; nodeId: string; error?: unknown } | { kind: 'timer'; nodeId: string; operationId: string; timerKind: TimerKind; error?: unknown }) & { now?: number };
-export type Command = { kind: 'start_task'; taskType: typeof TASK_TYPES[number]; operationId?: string; nodeId: string; target?: string; input: unknown; attempt?: number; retryPolicy?: RetryPolicy } |
+export type Command = { kind: 'start_task'; taskType: typeof TASK_TYPES[number]; operationId?: string; nodeId: string; target?: string; input: unknown; attempt?: number; retryPolicy?: RetryPolicy; notice?: true } |
   { kind: 'timer'; id: string; dueAt: number; payload: GraphTimer } |
   { kind: 'finish'; output: unknown } | { kind: 'fail'; code: string; nodeId: string };
-export interface GraphResult { state: GraphState; commands: Command[]; events: { kind: 'node.waiting' | 'node.decided' | 'node.started' | 'node.ended' | 'task.failed' | 'task.scheduled' | 'task.retry_scheduled'; nodeId: string; error?: unknown; outcome?: 'failed'; attempt?: number; nextAt?: number; operationId?: string; input?: unknown; output?: unknown }[] }
+export interface GraphResult { state: GraphState; commands: Command[]; events: { kind: 'notice.sent' | 'notice.failed' | 'node.waiting' | 'node.decided' | 'node.started' | 'node.ended' | 'task.failed' | 'task.scheduled' | 'task.retry_scheduled'; nodeId: string; number?: number; noticeKind?: 'requested' | 'reminder'; code?: string; error?: unknown; outcome?: 'failed'; attempt?: number; nextAt?: number; operationId?: string; input?: unknown; output?: unknown }[] }
 export interface Evaluation { observe?(event: GraphResult['events'][number]): void; expression(source: string, context: Record<string, unknown>, accept?: (result: unknown) => void): unknown; value(value: unknown, context: Record<string, unknown>, accept?: (result: unknown) => void): unknown }

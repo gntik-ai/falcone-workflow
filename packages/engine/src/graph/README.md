@@ -465,3 +465,66 @@ same node as `next`. A map body and the run-level `onFailure` step do not take
 `onError`. Definitions without the field keep their plan hash and behavior; no
 migration is needed. An older engine refuses to publish the field and cannot
 continue runs of definitions that use it: cancel them before rolling back.
+
+### Approval form answers
+
+An approval may declare `form`, an array of 1–20 fields with `name`, `label`,
+`type`, and optional `required`. Field names are run input object keys and must
+be unique within the form. Types are `text`, `number`, `boolean`, `date`
+(`YYYY-MM-DD`, a real calendar date), and `choice`. A choice requires 1–50 unique
+string `options`; a text field may declare a positive integer `maxLength`
+(counted in Unicode code points).
+
+The decision request may include `values`, an object keyed by field name, at
+most 64 KiB of serialized UTF-8 JSON. Approval requires all required fields;
+rejection may omit them but validates any supplied answers. Values are never
+coerced, unknown fields are refused, and a step without a form refuses values.
+NUL and unpaired surrogate text are refused before PostgreSQL persistence.
+Invalid answers return HTTP 422 with `{reason:"invalid_values",field,detail}`,
+without an answer in the error. An unknown field is reported as `field:"values"`
+to avoid echoing user data. The step keeps waiting and the key can be retried
+with corrected answers. A recorded key always replays its first receipt.
+
+Only form approvals add `values` to their output; omitted answers and automatic
+rejection use `{}`. Later steps can read `nodes.<id>.output.values.amount`.
+Answers persist with the decision and follow its output through expressions;
+node views omit values without `include=data`, and event data follows the same
+redaction and truncation rules as other decision output. Definitions without a
+form are not normalized and retain their existing hashes and outputs.
+
+Approvals can also set optional `notices`:
+
+```json
+{"task":{"taskType":"email.send","input":{"message":"${input.message}"}},"onStart":true,"remindAfter":"PT5M","repeatEvery":"PT10M","maxReminders":10}
+```
+
+The engine dispatches tasks through the existing claim API; it contains no email
+sender. Each input adds engine-owned `notice` metadata: `kind` (`requested` or
+`reminder`), `number` (0 for requested, 1–10 for reminders), `nodeId`, `startedAt`
+and `dueAt`. `functions.invoke` uses the ordinary `actionId`/`params` envelope,
+with metadata added to the parameter object. Expressions receive an independent
+bounded evaluation budget. An invalid expression fails only that notice.
+
+Intervals must be at least five minutes, and `remindAfter` must precede the
+approval timeout. Multiple reminders require `repeatEvery`; `maxReminders`
+defaults to one. Setting `repeatEvery` requires an explicit `maxReminders` of
+2–10. `remindersSent` counts issued reminder occurrences, including pending,
+failed and dropped notices, rather than successful deliveries; retries do not
+increase it. Publication reports the invalid field path without input data.
+Definitions without these fields retain their hashes and behavior.
+
+State, tasks, timers and sanitized `notice.sent`/`notice.failed` events commit
+atomically under the run lock. Reminder timers survive restarts and competing
+replicas. Missed intervals coalesce into one reminder, with the next interval
+measured from recovery. Notice attempts have a one minute total deadline and at
+most three tries. Only an explicitly retryable, known failure or an expired
+reservation that never began can be retried; unknown outcomes are not repeated.
+Notice leases cannot be renewed. Decisions, timeouts, cancellation and terminal
+runs retire pending notices. Fenced late reports are accepted and ignored.
+
+Notice tasks do not activate nodes or count against the 200-step graph limit.
+Node views add `remindersSent` and, while waiting, `nextReminderAt`. These contain
+no notice input or decision values. Notice results and worker error text are
+never copied into workflow state, run events or logs. Notices do not participate
+in run completion. Authorization, escalation, lifecycle outbox events and a
+versioned approval response schema remain in #272/#315.

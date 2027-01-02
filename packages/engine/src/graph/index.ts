@@ -1,4 +1,5 @@
 import { mapItemId } from './map-items.js';
+import { startApprovalNotices, advanceApprovalNotices, noticeNamespace, closeApprovalNoticeState, type NoticeResult } from './approval-notices.js';
 import assert from 'node:assert/strict';
 import { wait } from './wait.js';
 import { duration } from './duration.js';
@@ -41,6 +42,18 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
   }
   let current = event.kind === 'start' || event.kind === 'resume' ? entry ?? plan.graph.nodes[0]!.id : event.nodeId;
   const context = (bare = false) => ({ ...(bare ? state.nodes : {}), input: state.input, nodes: state.nodes, ...(state.originalError ? {error: {code: state.originalError.code, nodeId: state.originalError.nodeId}} : {}) });
+  const notices = (activation: Activation, update: NoticeResult) => {
+    const previousDue = activation.notices?.nextReminderAt;
+    activation.notices = update.state;
+    result.events.push(...update.events);
+    const node = nodes.get(activation.id)!;
+    if (node.type !== 'approval' || !node.notices) return;
+    for (const task of update.tasks) {
+      result.commands.push({kind:'start_task',nodeId:activation.id,operationId:task.operationId,taskType:task.taskType,...(task.taskType === 'functions.invoke' ? {target:task.input.actionId as string,input:{...task.input.params as Record<string,unknown>,notice:task.input.notice}} : {input:task.input}),attempt:task.attempt,notice:true});
+      result.commands.push({kind:'timer',id:JSON.stringify([task.operationId,'noticeAttempt']),dueAt:task.deadline,payload:{nodeId:activation.id,operationId:task.operationId,kind:'noticeAttempt'}});
+    }
+    if (update.state.nextReminderAt !== undefined && update.state.nextReminderAt !== previousDue) result.commands.push({kind:'timer',id:JSON.stringify([activation.operationId,'notice']),dueAt:update.state.nextReminderAt,payload:{nodeId:activation.id,operationId:activation.operationId!,kind:'notice'}});
+  };
   const pumping = new Set<string>();
   const pumpContexts = new Map<string, WeakMap<object, unknown>>();
   const end = (activation: Activation) => {
@@ -178,6 +191,10 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
         activation.operationId = operation(id); activation.phase = 'approval';
         result.events.push({kind:'node.waiting',nodeId:id});
         if (node.timeout !== undefined) timer(activation, 'approval', now + duration(node.timeout));
+        if (node.notices) {
+          const noticeOperation = noticeNamespace(activation.operationId, nodes.keys());
+          notices(activation, startApprovalNotices(node.notices, {nodeId:id,operationId:noticeOperation,now,...(activation.nextAt === undefined ? {} : {timeoutAt:activation.nextAt})}, context(), evaluation()));
+        }
         break;
       }
       case 'wait': {
@@ -292,7 +309,15 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
     else {
       const activation = Object.hasOwn(state.activations, event.nodeId) ? state.activations[event.nodeId] : undefined;
       if (!activation || activation.done) return result;
-      if (event.kind === 'timer') {
+      if (event.kind === 'notice') {
+        const node = nodes.get(activation.id)!;
+        if (node.type === 'approval' && node.notices && activation.notices) notices(activation, advanceApprovalNotices(node.notices, activation.notices, event.action, context(), evaluation()));
+      } else if (event.kind === 'timer') {
+        if (event.timerKind === 'notice' || event.timerKind === 'noticeAttempt') {
+          const node = nodes.get(activation.id)!;
+          if (node.type === 'approval' && node.notices && activation.notices && (event.timerKind !== 'notice' || event.operationId === activation.operationId)) notices(activation, advanceApprovalNotices(node.notices, activation.notices, event.timerKind === 'notice' ? {kind:'tick',now} : {kind:'expired',operationId:event.operationId,now,began:(event.error as {ambiguous?:boolean} | undefined)?.ambiguous ?? false}, context(), evaluation()));
+          return result;
+        }
         // Schedule deadline spans all attempts; other timers belong to one operation.
         if (event.operationId !== (event.timerKind === 'scheduleToClose' ? activation.scheduleOperationId : activation.operationId)) return result;
         if (event.timerKind === 'approval') {
@@ -301,7 +326,7 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
           if (node.type !== 'approval') return result;
           if (node.onTimeout !== 'reject') stepFailed(activation, 'APPROVAL_TIMEOUT');
           else {
-            activation.output = {approved:false,comment:null,decidedBy:null,decidedAt:new Date(now).toISOString()};
+            activation.output = {...(node.form ? {values:{}} : {}),approved:false,comment:null,decidedBy:null,decidedAt:new Date(now).toISOString()};
             Object.defineProperty(state.nodes, activation.id, {value:{output:activation.output},enumerable:true,writable:true,configurable:true});
             result.events.push({kind:'node.decided',nodeId:activation.id,output:activation.output}); end(activation);
           }
@@ -370,6 +395,11 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
     handler.events.unshift(...result.events);
     result = handler;
     if (result.state.status === 'running') result.commands.push({kind:'timer',id:JSON.stringify(['','failureTimeout']),dueAt:result.state.failureDeadline!,payload:{nodeId:'',operationId:'',kind:'failureTimeout'}});
+  }
+  for (const activation of Object.values(result.state.activations)) {
+    if (activation.notices && (activation.done || result.state.status !== 'running')) {
+      closeApprovalNoticeState(activation.notices);
+    }
   }
   if (result.state.failureStarted) result.state.error = result.state.originalError!;
   return result;

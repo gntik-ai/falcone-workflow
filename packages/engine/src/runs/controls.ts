@@ -11,7 +11,7 @@ import { createRun, type PinnedPlan, type RunView, type StartRunRequest } from '
 import type { Occurrence } from './completion.js';
 
 /** Closed list of event kinds returned by the events route. Anything else is reported as `unknown`. */
-export const EVENT_KINDS = ['node.waiting', 'node.decided', 'run.started', 'run.cancelled', 'node.started', 'node.ended', 'task.scheduled', 'task.failed', 'task.retry_scheduled', 'task.completed', 'unknown'] as const;
+export const EVENT_KINDS = ['notice.sent', 'notice.failed', 'node.waiting', 'node.decided', 'run.started', 'run.cancelled', 'node.started', 'node.ended', 'task.scheduled', 'task.failed', 'task.retry_scheduled', 'task.completed', 'unknown'] as const;
 export type EventKind = typeof EVENT_KINDS[number];
 export const NODE_STATUSES = ['pending', 'ready', 'running', 'waiting', 'done', 'failed', 'skipped', 'cancelled'] as const;
 export type NodeStatus = typeof NODE_STATUSES[number];
@@ -191,7 +191,7 @@ export async function listRuns(pool: pg.Pool, scope: VerifiedScope, query: { sta
 
 export interface ChildLink { runId: string; index?: number }
 export interface ParentLink { runId: string; nodeId: string; index?: number }
-export interface NodeView { children?: ChildLink[]; nodeId: string; status: NodeStatus; attempt?: number; startedAt?: string; endedAt?: string; decision?: unknown; output?: unknown; truncated?: true; reused?: boolean; error?: unknown }
+export interface NodeView { remindersSent?: number; nextReminderAt?: string; children?: ChildLink[]; nodeId: string; status: NodeStatus; attempt?: number; startedAt?: string; endedAt?: string; decision?: unknown; output?: unknown; truncated?: true; reused?: boolean; error?: unknown }
 export async function getRunNodes(pool: pg.Pool, scope: VerifiedScope, runId: string, query: Record<string,string> = {}): Promise<
   { status: 200; body: { runId: string; parent?: ParentLink; nodes: NodeView[] } } | NotFound | BadRequest> {
   if (query.include !== undefined && query.include !== 'data') return badRequest;
@@ -245,9 +245,9 @@ export async function getRunNodes(pool: pg.Pool, scope: VerifiedScope, runId: st
         else status = 'running';
         const error = activation?.error ?? (state?.error && (state.error.nodeId === node.id || (activation?.mapIndex !== undefined && activation.parent === state.error.nodeId && activation.mapIndex === state.error.index)) ? state.error : undefined);
         const decision = node.type === 'approval' && activation?.done && !activation.aborted && activation.error === undefined && activation.output ? {...activation.output as Record<string,unknown>} : undefined;
-        if (decision && query.include !== 'data') delete decision.comment;
+        if (decision && query.include !== 'data') { delete decision.comment; delete decision.values; }
         const output = query.include === 'data' && activation?.output !== undefined && (node.id === plan.graph.onFailure?.id || (activation.done && !activation.aborted && activation.error === undefined)) ? cut(activation.output) : undefined;
-        return { nodeId: node.id, status, ...(activation?.reused ? { reused: true } : {}), ...(error !== undefined ? { error } : {}), ...(children.has(node.id) ? { children: children.get(node.id)! } : {}), ...(decision ? {decision} : {}), ...(activation?.attempt !== undefined ? { attempt: activation.attempt } : {}), ...(output ? { output: output.value, ...(output.truncated ? { truncated: true as const } : {}) } : {}), ...times.get(node.id) };
+        return { nodeId: node.id, status, ...(activation?.notices ? {remindersSent:activation.notices.remindersSent,...(!activation.done && !finished && !activation.notices.closed && activation.notices.nextReminderAt !== undefined ? {nextReminderAt:new Date(activation.notices.nextReminderAt).toISOString()} : {})} : {}), ...(activation?.reused ? { reused: true } : {}), ...(error !== undefined ? { error } : {}), ...(children.has(node.id) ? { children: children.get(node.id)! } : {}), ...(decision ? {decision} : {}), ...(activation?.attempt !== undefined ? { attempt: activation.attempt } : {}), ...(output ? { output: output.value, ...(output.truncated ? { truncated: true as const } : {}) } : {}), ...times.get(node.id) };
       }).concat(state?.continuation ? completedMapItems(plan, state).filter(item => state.reusedMapItems?.includes(item.id)).map(item => {
         const output = query.include === 'data' ? cut(item.output) : undefined;
         return {

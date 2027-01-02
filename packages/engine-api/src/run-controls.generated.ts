@@ -55,11 +55,14 @@ export type RunList = {
 export type RunEvent = {
   "sequence": number;
   "at"?: string;
-  "kind": "run.started" | "run.cancelled" | "node.started" | "node.ended" | "task.scheduled" | "task.failed" | "task.retry_scheduled" | "task.completed" | "unknown" | "node.waiting" | "node.decided";
+  "kind": "run.started" | "run.cancelled" | "node.started" | "node.ended" | "task.scheduled" | "task.failed" | "task.retry_scheduled" | "task.completed" | "unknown" | "node.waiting" | "node.decided" | "notice.sent" | "notice.failed";
   "nodeId"?: string;
   "attempt"?: number;
   "truncated"?: true;
   "reused"?: boolean;
+  "number"?: number;
+  "noticeKind"?: "requested" | "reminder";
+  "code"?: string;
   [key: string]: unknown;
 };
 
@@ -81,6 +84,8 @@ export type RunNode = {
   "reused"?: boolean;
   "error"?: unknown;
   "truncated"?: true;
+  "remindersSent"?: number;
+  "nextReminderAt"?: string;
 };
 
 export type RunNodes = {
@@ -108,6 +113,7 @@ export type ApprovalDecision = {
   "comment"?: string | null;
   "decidedBy": string | null;
   "decidedAt": string;
+  "values"?: Record<string, unknown>;
 };
 
 export type DecisionRequest = {
@@ -115,6 +121,7 @@ export type DecisionRequest = {
   "approved": boolean;
   "comment"?: string;
   "decidedBy": string;
+  "values"?: Record<string, unknown>;
 };
 
 export type DecisionReceipt = ApprovalDecision;
@@ -143,6 +150,12 @@ export type ParentRunLink = {
 export type RunLineage = {
   "rerunOf"?: string;
   "resumedFrom"?: Array<string>;
+};
+
+export type InvalidValues = {
+  "reason": "invalid_values";
+  "field": string;
+  "detail": "required" | "unknown_field" | "invalid_type" | "invalid_date" | "invalid_choice" | "too_long" | "invalid_text" | "too_large" | "expected_object" | "no_form";
 };
 
 export interface RunOperations {
@@ -179,5 +192,6 @@ export interface RunOperations {
     400: InvalidRequest;
     404: RunNotFound;
     409: (AlreadyDecided) | (NotWaiting);
+    422: InvalidValues;
   } };
 }

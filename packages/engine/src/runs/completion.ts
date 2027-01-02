@@ -18,6 +18,7 @@ export interface TaskCompletion {
 }
 export interface Occurrence {
   graphNodeId?: string;
+  notice?: boolean;
   cancelRequested?: boolean;
   attempt?: number;
   retryPolicy?: import('../graph/types.js').RetryPolicy;
@@ -44,22 +45,23 @@ export async function completeTask(pool: pg.Pool, scope: VerifiedScope, completi
       'SELECT revision,state,interpreter_version,plan_hash FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3 FOR UPDATE', key)).rows[0];
     if (!run) return { status: 'not_found' };
     const graph = run.interpreter_version === 'beta-graph-v1';
-    if ((graph && run.state.executionStatus === 'terminal') || run.state.terminalOutcome === 'cancelled') return { status: 'stale' };
     const id = JSON.stringify([completion.runId, completion.operationId]);
     const occurrence = (await client.query<{ state: Occurrence }>(
       'SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, id])).rows[0]?.state;
-    if (occurrence?.cancelRequested) return {status:'stale'};
-    if (occurrence?.graphNodeId && await deadlineExpired(client,scope,completion.runId,occurrence.graphNodeId)) return { status: 'stale' };
+    if (!occurrence?.notice && ((graph && run.state.executionStatus === 'terminal') || run.state.terminalOutcome === 'cancelled')) return {status:'stale'};
+    if (!occurrence?.notice && occurrence?.cancelRequested) return {status:'stale'};
+    if (!occurrence?.notice && occurrence?.graphNodeId && await deadlineExpired(client,scope,completion.runId,occurrence.graphNodeId)) return { status: 'stale' };
     if (occurrence?.lease) {
       const valid = await client.query<{ valid: boolean }>('SELECT $1::timestamptz > clock_timestamp() AS valid', [occurrence.lease.until]);
       const attempt = await client.query(`SELECT a.id FROM attempts a JOIN tasks t ON
         (t.tenant_id,t.workspace_id,t.id)=(a.tenant_id,a.workspace_id,a.task_id)
         WHERE a.tenant_id=$1 AND a.workspace_id=$2 AND t.run_id=$3 AND a.task_id=$4 AND a.id=$5
-        AND a.lease_generation=t.lease_generation AND a.lease_generation::text=$6`,
-        [...key, id, completion.attemptId ?? null, completion.fencingToken ?? null]);
+        AND (a.lease_generation=t.lease_generation OR $7::boolean) AND a.lease_generation::text=$6`,
+        [...key, id, completion.attemptId ?? null, completion.fencingToken ?? null, occurrence.notice === true]);
       if (attempt.rowCount !== 1) return { status: 'stale' };
-      if (completion.fencingToken !== occurrence.lease.token || !valid.rows[0]!.valid) return { status: 'stale' };
+      if (completion.fencingToken !== occurrence.lease.token || (!occurrence.notice && !valid.rows[0]!.valid)) return { status: 'stale' };
     } else if (graph || completion.fencingToken !== undefined) return { status: 'stale' };
+    if (occurrence?.notice && (occurrence.cancelRequested || run.state.executionStatus === 'terminal' || Date.parse(occurrence.lease!.until) <= await databaseNow(client))) return {status:'duplicate'};
     if (occurrence && occurrence.status !== 'ready') return { status: 'duplicate' };
     if (!graph && BigInt(run.revision) !== completion.expectedRevision) return { status: 'stale' };
     if (!occurrence || run.state.executionStatus === 'terminal') return { status: 'not_ready' };
@@ -68,14 +70,16 @@ export async function completeTask(pool: pg.Pool, scope: VerifiedScope, completi
       const prior = (await client.query<{ state: GraphState }>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, graphStateId(completion.runId)])).rows[0]!.state;
       worker = await prepareGraphWorker();
       const now = await databaseNow(client);
-      const result = await worker.transition(plan, prior, completion.result.status === 'completed'
+      const result = await worker.transition(plan, prior, occurrence.notice
+        ? {kind:'notice',nodeId:occurrence.graphNodeId!,now,action:{kind:'report',operationId:completion.operationId,now,outcome:completion.result.status,...(completion.result.status === 'failed' ? {retryable:(completion.result.error as {retryable?:boolean} | null)?.retryable === true,ambiguous:(completion.result.error as {ambiguous?:boolean} | null)?.ambiguous === true} : {})}}
+        : completion.result.status === 'completed'
         ? { kind: 'completed', nodeId: occurrence.graphNodeId ?? completion.operationId, output: completion.result.output, now }
         : { kind: 'failed', nodeId: occurrence.graphNodeId ?? completion.operationId, error: completion.result.error, now });
       // Persistence may wait for child run locks, whose holders may be waiting for a worker.
       await worker.close();
       const revision = await applyTransition(client, scope, { runId: completion.runId, expectedRevision: BigInt(run.revision), state: graphView(completion.runId, result), events: result.events, tasks: graphTasks(result), timers: graphTimers(result), outbox: [], audit: [] }, { async append() {} });
       await saveGraph(client, scope, completion.runId, result.state);
-      await client.query('UPDATE node_occurrences SET state=$5 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, id, JSON.stringify({ ...occurrence, status: completion.result.status === 'completed' ? 'done' : 'failed', result: completion.result })]);
+      await client.query('UPDATE node_occurrences SET state=$5 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, id, JSON.stringify({ ...occurrence, status: completion.result.status === 'completed' ? 'done' : 'failed', ...(occurrence.notice ? {} : {result: completion.result}) })]);
       return { status: 'committed', revision };
     }
     const result = completion.result;

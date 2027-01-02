@@ -117,3 +117,25 @@ test("failed continuation contract and generated types match the extension manif
     assert.equal(createHash("sha256").update(bytes).digest("hex"), hash, path);
   }
 });
+test("approval form values and refusal are published without exposing answers", () => {
+  const request = {idempotencyKey:"form", approved:true, decidedBy:"reviewer", values:{amount:42}};
+  assert.ok(valid("DecisionRequest",request));
+  assert.equal(valid("DecisionRequest",{...request,values:[]}),false);
+  const receipt = {approved:true,decidedBy:"reviewer",decidedAt:"2027-01-02T10:00:00.000Z",values:request.values};
+  assert.ok(valid("DecisionReceipt",receipt));
+  assert.ok(valid("InvalidValues",{reason:"invalid_values",field:"amount",detail:"invalid_type"}));
+  assert.equal(valid("InvalidValues",{reason:"invalid_values",field:"amount",detail:"invalid_type",value:"secret"}),false);
+  assert.ok(doc.paths["/runs/{runId}/nodes/{nodeId}/decision"].post.responses["422"]);
+  for (const name of ["DecisionRequest", "InvalidValues"]) {
+    const documented = JSON.parse(JSON.stringify(doc.components.schemas[name]).replaceAll("#/components/schemas/", "#/definitions/"));
+    assert.deepEqual(documented, schema.definitions[name]);
+  }
+});
+
+test('approval notice events and counters match the published contract', () => {
+  for (const kind of ['notice.sent','notice.failed']) assert.ok(valid('RunEvent',{sequence:1,kind,nodeId:'a',number:1,noticeKind:'reminder'}));
+  assert.ok(valid('RunNode',{nodeId:'a',status:'waiting',remindersSent:10}));
+  assert.ok(valid('RunNode',{nodeId:'a',status:'waiting',remindersSent:0,nextReminderAt:'2027-01-02T00:05:00Z'}));
+  assert.equal(valid('RunNode',{nodeId:'a',status:'waiting',remindersSent:11}),false);
+  assert.equal(valid('RunEvent',{sequence:1,kind:'notice.sent',noticeKind:'invented'}),false);
+});

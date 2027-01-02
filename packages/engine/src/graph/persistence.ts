@@ -1,3 +1,4 @@
+import { closeApprovalNoticeState } from './approval-notices.js';
 import type pg from 'pg';
 import type { VerifiedScope } from '../persistence/index.js';
 import type { RunView } from '../runs/index.js';
@@ -7,6 +8,7 @@ import type { GraphResult, GraphState } from './types.js';
 export const graphStateId = (runId: string) => JSON.stringify([runId, null]);
 /** Callers release their graph worker first: this waits for child run locks, held by transactions that may need one. */
 export async function saveGraph(client: pg.PoolClient, scope: VerifiedScope, runId: string, state: GraphState) {
+  for (const activation of Object.values(state.activations)) if (activation.notices && (activation.done || state.status !== 'running')) closeApprovalNoticeState(activation.notices);
   // Children of steps that are no longer live end in this transaction. Their rows are locked before this
   // run's timers are deleted: a finishing child holds its own lock while it wakes the parent's timer.
   await cancelChildren(client, scope, runId, state.status === 'running'
@@ -22,11 +24,16 @@ export async function saveGraph(client: pg.PoolClient, scope: VerifiedScope, run
   if (state.abandoned?.length) await client.query(`UPDATE node_occurrences SET state=state || '{"cancelRequested":true}'::jsonb
     WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=ANY($4::text[]) AND state->>'status'='ready'`,
     [scope.tenantId, scope.workspaceId, runId, state.abandoned.map(operationId => JSON.stringify([runId, operationId]))]);
+  // A notice never outlives its approval. Keep the lease identity for authenticated late reports.
+  const noticeOperations = state.status === 'running' ? Object.values(state.activations).filter(a => !a.done).flatMap(a => a.notices?.closed ? [] : a.notices?.attempts.filter(n => n.status === 'pending').map(n => n.operationId) ?? []) : [];
+  await client.query(`UPDATE node_occurrences SET state=state || '{"cancelRequested":true}'::jsonb
+    WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND state->>'notice'='true'
+    AND NOT (id=ANY($4::text[]))`, [scope.tenantId,scope.workspaceId,runId,noticeOperations.map(id => JSON.stringify([runId,id]))]);
   // Retire deadlines from completed nodes/attempts, keeping the all-attempt deadline.
   const live = Object.values(state.activations).filter(a => !a.done);
   await client.query(`DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND payload IS NOT NULL
     AND NOT ((payload->>'kind'='runTimeout' AND $6::boolean) OR (payload->>'kind'='failureTimeout' AND $7::boolean) OR payload->>'operationId'=ANY($4::text[]) OR (payload->>'kind'='scheduleToClose' AND payload->>'operationId'=ANY($5::text[])))`,
-    [scope.tenantId, scope.workspaceId, runId, live.map(a => a.operationId).filter(Boolean), live.map(a => a.scheduleOperationId).filter(Boolean), state.status === 'running' && !state.failureStarted, state.status === 'running' && !!state.failureStarted]);
+    [scope.tenantId, scope.workspaceId, runId, [...live.map(a => a.operationId).filter(Boolean), ...noticeOperations], live.map(a => a.scheduleOperationId).filter(Boolean), state.status === 'running' && !state.failureStarted, state.status === 'running' && !!state.failureStarted]);
 }
 export function graphView(runId: string, result: GraphResult): RunView {
   const activeTask = Object.values(result.state.activations).some(a => !a.done && a.phase === 'task');
@@ -37,7 +44,7 @@ export function graphView(runId: string, result: GraphResult): RunView {
 }
 export function graphTasks(result: GraphResult) {
   return result.commands.flatMap(command => command.kind === 'start_task' ? [{ operationId: command.operationId ?? command.nodeId,
-    occurrence: { graphNodeId: command.nodeId, status: 'ready', type: command.taskType, target: command.target, input: command.input, remaining: [], ...(command.retryPolicy ? { retryPolicy: command.retryPolicy, attempt: command.attempt } : {}) } }] : []);
+    occurrence: { graphNodeId: command.nodeId, status: 'ready', type: command.taskType, target: command.target, input: command.input, remaining: [], ...(command.notice ? {notice:true,attempt:command.attempt} : {}), ...(command.retryPolicy ? { retryPolicy: command.retryPolicy, attempt: command.attempt } : {}) } }] : []);
 }
 
 export function graphTimers(result: GraphResult) {

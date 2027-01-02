@@ -48,6 +48,65 @@ export async function approvalContract(settings: ConnectionSettings) {
       await transaction(pool,scope,async c => {const rows = await c.query('SELECT payload FROM timers WHERE run_id=$1',[id]); assert.equal(rows.rows[0].payload.nodeId,approved?'yes':'no');});
       assert(await fireDueTimer(pool,scope)); assert.equal((await view(id)).terminalOutcome,'succeeded');
     }
+    // Form answers share the persisted decision output and receipt; invalid answers
+    // never consume the key, mutate state, or expose a submitted answer in errors.
+    const form = [
+      {name:'text',label:'Text',type:'text' as const,required:true,maxLength:20},
+      {name:'amount',label:'Amount',type:'number' as const,required:true},
+      {name:'confirmed',label:'Confirmed',type:'boolean' as const},
+      {name:'date',label:'Date',type:'date' as const},
+      {name:'choice',label:'Choice',type:'choice' as const,options:['one','two']},
+    ];
+    const formId = await launch({id:'a',type:'approval',form,next:'b'},
+      {id:'b',type:'branch',arms:[{when:'nodes.a.output.values.amount == 42',next:'yes'}],default:'no'},
+      {id:'yes',type:'approval'}, {id:'no',type:'approval'});
+    const api = createEngineApi(pool,{valid,async authenticate() {return scope;}});
+    const request = {method:'POST',path:`/runs/${formId}/nodes/a/decision`,body:{idempotencyKey:'form',approved:true,decidedBy:scope.actorSubject}};
+    for (const [values,field,detail] of [
+      [null,'values','expected_object'],[[],'values','expected_object'],
+      [{},'text','required'],[{text:'private',amount:'secret'},'amount','invalid_type'],
+      [{text:'private',amount:42,confirmed:'secret'},'confirmed','invalid_type'],
+      [{text:'private',amount:42,date:'2025-02-29'},'date','invalid_date'],
+      [{text:'private',amount:42,choice:'secret'},'choice','invalid_choice'],
+      [{text:'bad\u0000',amount:42},'text','invalid_text'],
+      [{text:'bad\ud800',amount:42},'text','invalid_text'],
+      [{text:'private',amount:42,secret:'secret'},'values','unknown_field'],
+      [{text:'a'.repeat(65536),amount:42},'values','too_large'],
+    ] as const) {
+      const refused = await api({...request,body:{...request.body,values}},undefined);
+      assert.deepEqual(refused,{status:422,body:{reason:'invalid_values',field,detail}});
+      assert(valid('run','InvalidValues',refused.body));
+      assert.equal((await view(formId)).executionStatus,'waiting');
+    }
+    const values = {text:'private form text',amount:42,confirmed:false,date:'2024-02-29',choice:'one'};
+    const receipt = await api({...request,body:{...request.body,values}},undefined);
+    assert.equal(receipt.status,200); assert.deepEqual((receipt.body as Record<string,unknown>).values,values);
+    assert(valid('run','DecisionReceipt',receipt.body));
+    await pool.end(); pool = new pg.Pool(settings);
+    assert.deepEqual(await decideNode(pool,scope,formId,'a',{...request.body,values:{amount:999}}),receipt);
+    const nodes = await getRunNodes(pool,scope,formId); assert('nodes' in nodes.body);
+    assert.equal(nodes.body.nodes.find(n=>n.nodeId === 'yes')?.status,'waiting');
+    assert(!JSON.stringify(nodes).includes('private form text'));
+    const data = await getRunNodes(pool,scope,formId,{include:'data'});
+    assert(valid('run','RunNodes',data.body));
+    assert(JSON.stringify(data).includes('private form text'));
+    assert(!JSON.stringify(await getRunEvents(pool,scope,formId,{})).includes('private form text'));
+    assert(JSON.stringify(await getRunEvents(pool,scope,formId,{include:'data'})).includes('private form text'));
+    const raceId = await launch({id:'a',type:'approval',form});
+    const raced = await Promise.all([42,43].map(amount => decideNode(pool,scope,raceId,'a',{
+      ...request.body,idempotencyKey:`race-${amount}`,values:{...values,amount},
+    })));
+    assert.deepEqual(raced.map(r=>r.status).sort(),[200,409]);
+    assert(!JSON.stringify(raced.find(r=>r.status === 409)).includes('private form text'));
+    const deadlineId = await launch({id:'a',type:'approval',form,timeout:'PT0S',onTimeout:'reject'});
+    assert.equal((await decideNode(pool,scope,deadlineId,'a',request.body)).status,409);
+    assert.deepEqual((await view(deadlineId)).output,{approved:false,comment:null,decidedBy:null,decidedAt:((await view(deadlineId)).output as {decidedAt:string}).decidedAt,values:{}});
+    const plainId = await launch({id:'a',type:'approval'});
+    assert.deepEqual(await decideNode(pool,scope,plainId,'a',{...request.body,values:{}}),{status:422,body:{reason:'invalid_values',field:'values',detail:'no_form'}});
+    const rejectId = await launch({id:'a',type:'approval',form});
+    assert.equal((await decideNode(pool,scope,rejectId,'a',{...request.body,approved:false,values:{amount:'secret'}})).status,422);
+    const rejection = await decideNode(pool,scope,rejectId,'a',{...request.body,approved:false});
+    assert.equal(rejection.status,200); assert.deepEqual(rejection.body.values,{});
     const child = fork(new URL('./approval-start-process.js',import.meta.url),[],{stdio:['ignore','ignore','ignore','ipc']});
     let restarted: string;
     try {
