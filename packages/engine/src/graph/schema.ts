@@ -1,3 +1,5 @@
+import { TASK_TYPES } from './types.js';
+
 /** Runtime beta overlay. Immutable alpha contract files and their pins stay intact. */
 export const onErrorSchema = {type:'object',additionalProperties:false,required:['next'],properties:{next:{type:'string',minLength:1}}};
 export const retryPolicySchema = {
@@ -19,7 +21,22 @@ export const waitSchema = {
   },
 };
 
-export const approvalSchema = {type:'object',additionalProperties:false,required:['id','type'],properties:{id:{type:'string',minLength:1},type:{const:'approval'},next:{type:'string',minLength:1},onError:onErrorSchema,timeout:{type:'string',minLength:1},onTimeout:{enum:['fail','reject']},name:{type:'string'},description:{type:'string'}}};
+export const approvalFormSchema = {
+  type:'array',minItems:1,maxItems:20,items:{type:'object',additionalProperties:false,required:['name','label','type'],properties:{
+    name:{type:'string'},label:{type:'string',minLength:1},type:{enum:['text','number','boolean','date','choice']},required:{type:'boolean'},
+    options:{type:'array',minItems:1,maxItems:50,items:{type:'string'}},maxLength:{type:'integer',minimum:1},
+  }},
+};
+export const approvalNoticesSchema = {
+  type:'object',additionalProperties:false,required:['task'],properties:{
+    task:{type:'object',additionalProperties:false,required:['taskType'],properties:{
+      taskType:{enum:TASK_TYPES},input:{type:'object'},
+    }},
+    onStart:{type:'boolean'},remindAfter:{type:'string'},repeatEvery:{type:'string'},
+    maxReminders:{type:'integer',minimum:1,maximum:10},
+  },
+};
+export const approvalSchema = {type:'object',additionalProperties:false,required:['id','type'],properties:{id:{type:'string',minLength:1},type:{const:'approval'},form:approvalFormSchema,notices:approvalNoticesSchema,next:{type:'string',minLength:1},onError:onErrorSchema,timeout:{type:'string',minLength:1},onTimeout:{enum:['fail','reject']},name:{type:'string'},description:{type:'string'}}};
 
 /** The child is pinned: a run never changes version after publication. */
 export const subFlowSchema = {

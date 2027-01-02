@@ -1,3 +1,4 @@
+import { invalidApprovalValues } from '../graph/approval-form.js';
 import type pg from 'pg';
 import type { DefinitionScope } from '../definitions/index.js';
 import { transaction } from '../persistence/index.js';
@@ -12,7 +13,7 @@ export async function decideNode(pool: pg.Pool, scope: DefinitionScope, runId: s
   const bad = {status:400,body:{reason:'invalid_request'}};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad;
   const r = raw as Record<string,unknown>;
-  if (Object.keys(r).some(k => !['idempotencyKey','approved','comment','decidedBy'].includes(k)) || typeof r.idempotencyKey !== 'string' || !r.idempotencyKey || r.idempotencyKey.length > 256 || typeof r.approved !== 'boolean' || r.decidedBy !== scope.actorSubject || (r.comment !== undefined && (typeof r.comment !== 'string' || r.comment.includes('\u0000') || Buffer.byteLength(r.comment) > 16384))) return bad;
+  if (Object.keys(r).some(k => !['idempotencyKey','approved','comment','decidedBy','values'].includes(k)) || typeof r.idempotencyKey !== 'string' || !r.idempotencyKey || r.idempotencyKey.length > 256 || typeof r.approved !== 'boolean' || r.decidedBy !== scope.actorSubject || (r.comment !== undefined && (typeof r.comment !== 'string' || r.comment.includes('\u0000') || Buffer.byteLength(r.comment) > 16384))) return bad;
   let worker: GraphWorker | undefined;
   try { return await transaction(pool,scope,async client => {
     const key = [scope.tenantId,scope.workspaceId,runId];
@@ -30,11 +31,17 @@ export async function decideNode(pool: pg.Pool, scope: DefinitionScope, runId: s
       return {status:409,body:{reason:'already_decided',decidedBy:output.decidedBy,decidedAt:output.decidedAt}};
     }
     if (run.state.executionStatus === 'terminal' || !a || a.done || a.phase !== 'approval') return {status:409,body:{reason:'not_waiting'}};
+    const node = plan.graph.nodes.find(n => n.id === nodeId)!;
+    if (node.type !== 'approval') return {status:409,body:{reason:'not_waiting'}};
     const now = await databaseNow(client);
     // An expired durable deadline wins even before the dispatcher polls it.
     const expired = (a.nextAt !== undefined && now >= a.nextAt) || (prior.runDeadline !== undefined && now >= prior.runDeadline);
+    if (!expired) {
+      const invalid = invalidApprovalValues(node.form,r.values,r.approved as boolean);
+      if (invalid) return {status:422,body:{reason:'invalid_values',...invalid}};
+    }
     worker = await prepareGraphWorker();
-    const output = {approved:r.approved,comment:r.comment ?? null,decidedBy:scope.actorSubject,decidedAt:new Date(now).toISOString()};
+    const output = {...(node.form ? {values:r.values ?? {}} : {}),approved:r.approved,comment:r.comment ?? null,decidedBy:scope.actorSubject,decidedAt:new Date(now).toISOString()};
     const result = await worker.transition(plan,prior,expired
       ? {kind:'timer',nodeId,operationId:a.operationId!,timerKind:'approval',now}
       : {kind:'completed',nodeId,output,now});

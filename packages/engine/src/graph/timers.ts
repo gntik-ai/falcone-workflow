@@ -1,3 +1,4 @@
+import { duration } from './duration.js';
 import { afterMetricCommit, metricSavepoint } from '../metrics/commit.js';
 import { engineMetrics, metricTaskType } from '../metrics/registry.js';
 import { ENGINE_METRICS } from '../metrics/catalogue.js';
@@ -48,7 +49,7 @@ export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope, onError:
         const activation = prior?.activations[timer.nodeId];
         const global = timer.kind === 'runTimeout' || timer.kind === 'failureTimeout';
         if (global && (!prior || prior.status !== 'running' || (timer.kind === 'runTimeout' ? prior.failureStarted : !prior.failureStarted))) return true;
-        if (!global && (!prior || prior.status !== 'running' || !activation || activation.done || timer.operationId !== (timer.kind === 'scheduleToClose' ? activation.scheduleOperationId : activation.operationId))) {
+        if (!global && (!prior || prior.status !== 'running' || !activation || activation.done || (timer.kind === 'noticeAttempt' ? !activation.notices?.attempts.some(n => n.operationId === timer.operationId && n.status === 'pending') : timer.operationId !== (timer.kind === 'scheduleToClose' ? activation.scheduleOperationId : activation.operationId)))) {
           if (childWait) await drop();
           return true;
         }
@@ -77,8 +78,8 @@ export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope, onError:
           }
           return true;
         }
-        if (!global && !['approval','wait','retry','scheduleToClose'].includes(timer.kind) && activation?.phase !== 'task') return true;
-        const id = JSON.stringify([run.id, activation?.operationId]);
+        if (!global && !['notice','noticeAttempt','approval','wait','retry','scheduleToClose'].includes(timer.kind) && activation?.phase !== 'task') return true;
+        const id = JSON.stringify([run.id, timer.kind === 'noticeAttempt' ? timer.operationId : activation?.operationId]);
         const occurrence = global ? undefined : (await client.query<{state: Occurrence}>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key,id])).rows[0]?.state;
         const now = await databaseNow(client);
         if (timer.token && (!occurrence?.lease || occurrence.lease.token !== timer.token || occurrence.status !== 'ready')) return true;
@@ -96,11 +97,11 @@ export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope, onError:
           return true;
         }
         const plan = await loadPlan();
-        const error = timer.kind === 'lease' ? { code: 'LEASE_EXPIRED', retryable: true, ambiguous: occurrence?.lease?.invokeStarted ?? false }
+        const error = timer.kind === 'noticeAttempt' ? {code:'NOTICE_TIMEOUT',ambiguous:occurrence?.lease?.invokeStarted ?? false} : timer.kind === 'lease' ? { code: 'LEASE_EXPIRED', retryable: true, ambiguous: occurrence?.lease?.invokeStarted ?? false }
           : { code: 'TASK_TIMEOUT', timeout: timer.kind, retryable: timer.kind === 'startToClose' };
         const result = await (await acquire()).transition(plan, prior, { kind: 'timer', nodeId: timer.nodeId, operationId: timer.operationId, timerKind: timer.kind, now,
           error });
-        if (occurrence && !['wait','retry'].includes(timer.kind)) {
+        if (occurrence && !['notice','wait','retry'].includes(timer.kind)) {
           await client.query('UPDATE tasks SET lease_generation=lease_generation+1 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key,id]);
           await client.query('UPDATE node_occurrences SET state=$5 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4',
             [...key,id,JSON.stringify({...occurrence,status:'failed',result:{status:'failed',error}})]);
@@ -115,6 +116,35 @@ export async function fireDueTimer(pool: pg.Pool, scope: VerifiedScope, onError:
         discardTransitionMetrics();
         const failures = row.failure_count + 1;
         let gaveUp = false;
+        if (failures >= 5 && (row.payload.kind === 'notice' || row.payload.kind === 'noticeAttempt')) {
+          // Notice infrastructure failure must never enter the run failure handler.
+          const prior = (await client.query<{state:GraphState}>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4',[...key,graphStateId(run.id)])).rows[0]?.state;
+          const activation = prior?.activations[row.payload.nodeId];
+          const notice = activation?.notices;
+          await client.query('DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4',[...key,row.id]);
+          if (prior && notice) {
+            const attempt = notice.attempts.find(a => a.operationId === row.payload.operationId && a.status === 'pending');
+            if (attempt) { attempt.status = 'failed'; delete attempt.input; }
+            if (row.payload.kind === 'notice') { notice.remindersSent++; delete notice.nextReminderAt; }
+            const result: GraphResult = {state:prior,commands:[],events:[{kind:'notice.failed',nodeId:row.payload.nodeId,number:attempt?.metadata.number ?? notice.remindersSent,noticeKind:attempt?.metadata.kind ?? 'reminder',code:'NOTICE_FAILED'}]};
+            if (row.payload.kind === 'notice') {
+              const plan = (await client.query<{plan:GraphPlan}>('SELECT plan FROM pinned_plans WHERE tenant_id=$1 AND workspace_id=$2 AND hash=$3',[scope.tenantId,scope.workspaceId,run.plan_hash])).rows[0]!.plan;
+              const node = plan.graph.nodes.find(n=>n.id===row.payload.nodeId);
+              if (node?.type === 'approval' && node.notices?.repeatEvery && notice.remindersSent < (node.notices.maxReminders ?? 1)) {
+                const next = Math.ceil(await databaseNow(client) + duration(node.notices.repeatEvery));
+                if (next < (notice.timeoutAt ?? Infinity)) {
+                  notice.nextReminderAt = next;
+                  result.commands.push({kind:'timer',id:row.id,dueAt:next,payload:row.payload});
+                }
+              }
+            }
+            await worker?.close();
+            await applyTransition(client,scope,{runId:run.id,expectedRevision:BigInt(run.revision),state:graphView(run.id,result),events:result.events,tasks:[],timers:graphTimers(result),outbox:[],audit:[]},{async append() {}});
+            await saveGraph(client,scope,run.id,prior);
+          }
+          notification = 'NOTICE_FAILED'; return true;
+        }
+
         if (failures >= 5) {
           await client.query('SAVEPOINT timer_settlement');
           const discardSettlementMetrics = metricSavepoint(client);

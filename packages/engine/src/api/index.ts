@@ -91,9 +91,12 @@ export function createEngineApi<Context>(pool: pg.Pool, options: {
       if (result.status === 400) return result;
       contract = 'run'; schema = result.status === 200 ? 'RunNodes' : 'RunNotFound';
     } else if (request.method === 'POST' && segments.length === 6 && segments[1] === 'runs' && segments[3] === 'nodes' && segments[5] === 'decision' && segments[2] && segments[4]) {
-      if (!options.valid('run', 'DecisionRequest', request.body)) return { status: 400, body: { reason: 'invalid_request' } };
+      // Shape errors in values are field-validation refusals (422), not body errors.
+      const checkedDecision = request.body && typeof request.body === 'object' && !Array.isArray(request.body) && Object.hasOwn(request.body, 'values')
+        ? {...request.body,values:{}} : request.body;
+      if (!options.valid('run', 'DecisionRequest', checkedDecision)) return { status: 400, body: { reason: 'invalid_request' } };
       result = await decideNode(pool, scope, segments[2], segments[4], request.body);
-      contract = 'run'; schema = result.status === 200 ? 'DecisionReceipt' : result.status === 400 ? 'InvalidRequest' : result.status === 404 ? 'RunNotFound' : (result.body as Record<string, unknown>).reason === 'already_decided' ? 'AlreadyDecided' : 'NotWaiting';
+      contract = 'run'; schema = result.status === 200 ? 'DecisionReceipt' : result.status === 422 ? 'InvalidValues' : result.status === 400 ? 'InvalidRequest' : result.status === 404 ? 'RunNotFound' : (result.body as Record<string, unknown>).reason === 'already_decided' ? 'AlreadyDecided' : 'NotWaiting';
     } else if (request.method === 'POST' && runRoute === 'cancel') {
       if (!options.valid('run', 'CancelRunRequest', controlBody)) return { status: 400, body: { reason: 'invalid_request' } };
       result = await cancelRun(pool, scope, segments[2]!, controlBody as { idempotencyKey: string; reason?: string });
