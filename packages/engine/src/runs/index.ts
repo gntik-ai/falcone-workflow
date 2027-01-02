@@ -80,6 +80,9 @@ export async function createRun(pool: pg.Pool, scope: VerifiedScope, input: Star
   };
   try {
   const run = (client: pg.PoolClient) => (async (): Promise<StartResult> => {
+    // Standalone starts can be replayed after transaction contention. Never reuse
+    // the worker lease released by an earlier attempt before saving its graph.
+    if (!child) { await worker?.close(); worker = undefined; }
     const key = [scope.tenantId, scope.workspaceId, input.flowRef, input.idempotencyKey];
     // Serialize the entire scoped key before looking up or creating any rows.
     const existing = !keyed ? { rows: [] } : await (async () => {
@@ -153,8 +156,9 @@ export async function createRun(pool: pg.Pool, scope: VerifiedScope, input: Star
       await link(client, runId);
       await client.query('INSERT INTO execution_authorities (tenant_id,workspace_id,run_id,reference) VALUES ($1,$2,$3,$4)', [scope.tenantId, scope.workspaceId, runId, randomBytes(32).toString('base64url')]);
       if (keyed) await client.query('INSERT INTO start_idempotency (tenant_id,workspace_id,flow_id,key,run_id,request) VALUES ($1,$2,$3,$4,$5,$6)', [...key, runId, request]);
-      await saveGraph(client, scope, runId, result.state);
+      await worker.close();
       await applyTransition(client, scope, { runId, expectedRevision: 0n, state, events: [{ kind: 'run.started', flowRef: input.flowRef }, ...result.events], tasks: graphTasks(result), timers: graphTimers(result), outbox: [], audit: [] }, { async append() {} });
+      await saveGraph(client, scope, runId, result.state);
       return { status: 201, body: { runId, acceptance: 'accepted' } };
     }
     if ('graph' in plan.plan) return { status: 422, body: { reason: 'unsupported_version' } };
@@ -186,11 +190,40 @@ export async function createRun(pool: pg.Pool, scope: VerifiedScope, input: Star
   } finally { if (!child) await worker?.close(); }
 }
 
-export async function getRun(pool: pg.Pool, scope: VerifiedScope, runId: string): Promise<
+export async function getRun(pool: pg.Pool, scope: VerifiedScope, runId: string, includeData = true): Promise<
   { status: 200; body: RunView } | { status: 404; body: { reason: 'not_found' } }> {
   return transaction(pool, scope, async client => {
     const result = await client.query<{ state: RunView }>('SELECT state FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3', [scope.tenantId, scope.workspaceId, runId]);
-    return result.rows[0] ? { status: 200, body: result.rows[0].state } : { status: 404, body: { reason: 'not_found' } };
+    if (!result.rows[0]) return {status:404,body:{reason:'not_found'}};
+    const state = result.rows[0].state;
+    if (!includeData && Object.hasOwn(state,'output')) {
+      // Include earlier run trees: a continuation can reuse a completed sub-flow result.
+      // Keep both lateral lookups parameterized (OFFSET 0 prevents flattening):
+      // JSON predicates must run only on graph rows in these indexed run trees.
+      const messageBearing = (await client.query<{found:boolean}>(`WITH RECURSIVE lineage AS (
+        SELECT id,root_id,rerun_of FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3
+        UNION
+        SELECT r.id,r.root_id,r.rerun_of FROM runs r JOIN lineage l ON r.id=l.rerun_of
+        WHERE r.tenant_id=$1 AND r.workspace_id=$2
+      ) SELECT EXISTS (
+        SELECT 1 FROM lineage l
+        CROSS JOIN LATERAL (
+          SELECT '[' || to_json(r.id)::text || ',null]' AS graph_id FROM runs r
+          WHERE r.tenant_id=$1 AND r.workspace_id=$2 AND r.root_id=l.root_id
+          OFFSET 0
+        ) tree
+        CROSS JOIN LATERAL (
+          SELECT n.state FROM node_occurrences n
+          WHERE n.tenant_id=$1 AND n.workspace_id=$2
+            AND n.id=tree.graph_id
+          OFFSET 0
+        ) graph
+        WHERE graph.state->'activations' @? '$.*.message'
+      ) AS found`,[scope.tenantId,scope.workspaceId,runId])).rows[0]!.found;
+      // Preserve the pinned RunView shape (successful output is required).
+      if (messageBearing) return {status:200,body:{...state,output:null}};
+    }
+    return {status:200,body:state};
   });
 }
 

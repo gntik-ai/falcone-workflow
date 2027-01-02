@@ -1,0 +1,9 @@
+{
+  "contract": "ctr-engine-messages",
+  "version": "v1",
+  "files": {
+    "contracts/engine-messages-v1/schema.json": "775f66ca4b9728214929f64d3199d5b258a5b3c49925aa4e001dd7bbb322361a",
+    "openapi/messages.yaml": "89387f8739b91956f287b375b594ba4354808cbe41111d52265d3affbb480cb9",
+    "src/messages.generated.ts": "16085b8c9e5f5a591302e66aca2bc333ad3bee654b410025ded1bc7be1b3c042"
+  }
+}

@@ -97,6 +97,12 @@ export async function migrate(settings: ConnectionSettings, runtimeRole: string)
       await client.query('INSERT INTO public.engine_migrations VALUES (11)');
       count++;
     }
+    if (!(await client.query('SELECT version FROM public.engine_migrations WHERE version=12')).rowCount) {
+      await client.query(await readFile(new URL('../../migrations/012_messages.sql', import.meta.url), 'utf8').catch(() => readFile(new URL('../../../../migrations/012_messages.sql', import.meta.url), 'utf8')));
+      await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON workflow_messages, message_idempotency, message_waits TO "${runtimeRole.replaceAll('"', '""')}"`);
+      await client.query('INSERT INTO public.engine_migrations VALUES (12)');
+      count++;
+    }
     await client.query('COMMIT'); return count;
   } catch (error) { await client.query('ROLLBACK'); throw error; }
   finally { await client.end(); }

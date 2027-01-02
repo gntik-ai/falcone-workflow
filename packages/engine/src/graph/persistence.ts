@@ -1,3 +1,6 @@
+import { prepareGraphWorker } from './host.js';
+import type { GraphPlan } from './types.js';
+import { lockMessageWorkspace, takeMessageInbox } from '../runs/message-inbox.js';
 import { closeApprovalNoticeState } from './approval-notices.js';
 import type pg from 'pg';
 import type { VerifiedScope } from '../persistence/index.js';
@@ -16,6 +19,21 @@ export async function saveGraph(client: pg.PoolClient, scope: VerifiedScope, run
   await client.query(`INSERT INTO node_occurrences (tenant_id,workspace_id,run_id,id,state) VALUES ($1,$2,$3,$4,$5)
     ON CONFLICT (tenant_id,workspace_id,id) DO UPDATE SET state=EXCLUDED.state`,
     [scope.tenantId, scope.workspaceId, runId, graphStateId(runId), JSON.stringify(state)]);
+  // Only message-bearing graphs touch the wait index. Keep this under the same
+  // workspace arbitration lock as acceptance, after the caller has locked its run.
+  const messageActivations = Object.values(state.activations).filter(a => a.message);
+  if (messageActivations.length) {
+    await lockMessageWorkspace(client, scope);
+    const waiting = state.status === 'running' ? messageActivations.filter(a => !a.done && a.phase === 'message') : [];
+    await client.query(`DELETE FROM message_waits WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3
+      AND NOT (operation_id=ANY($4::text[]))`, [scope.tenantId,scope.workspaceId,runId,waiting.map(a => a.operationId!)]);
+    for (const a of waiting) await client.query(`INSERT INTO message_waits
+      (tenant_id,workspace_id,run_id,operation_id,node_id,message,key,flow_ref,deadline)
+      SELECT tenant_id,workspace_id,id,$4,$5,$6,$7,flow_ref,$8 FROM runs
+      WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3
+      ON CONFLICT (tenant_id,workspace_id,run_id,operation_id) DO NOTHING`,
+      [scope.tenantId,scope.workspaceId,runId,a.operationId!,a.id,a.message!.message,a.message!.key,new Date(Math.ceil(a.nextAt!))]);
+  }
   // Preserve legacy map-only fail-fast marking unless run lifecycle controls are active.
   const abortedNodes = Object.values(state.activations).filter(a => a.aborted && (a.mapIndex !== undefined || state.runDeadline !== undefined || state.failureStarted)).map(a => a.id);
   if (abortedNodes.length) await client.query(`UPDATE node_occurrences SET state=state || '{"cancelRequested":true}'::jsonb
@@ -35,6 +53,23 @@ export async function saveGraph(client: pg.PoolClient, scope: VerifiedScope, run
   await client.query(`DELETE FROM timers WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND payload IS NOT NULL
     AND NOT ((payload->>'kind'='runTimeout' AND $6::boolean) OR (payload->>'kind'='failureTimeout' AND $7::boolean) OR payload->>'operationId'=ANY($4::text[]) OR (payload->>'kind'='scheduleToClose' AND payload->>'operationId'=ANY($5::text[])))`,
     [scope.tenantId, scope.workspaceId, runId, [...live.map(a => a.operationId).filter(Boolean), ...noticeOperations], live.map(a => a.scheduleOperationId).filter(Boolean), state.status === 'running' && !state.failureStarted, state.status === 'running' && !!state.failureStarted]);
+  if (state.status === 'running' && messageActivations.length) {
+    const run = (await client.query<{flow_ref:string;plan_hash:string;revision:string}>(
+      'SELECT flow_ref,plan_hash,revision FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3',
+      [scope.tenantId,scope.workspaceId,runId])).rows[0]!;
+    for (const a of messageActivations) {
+      const now = await databaseNow(client);
+      if (a.done || a.phase !== 'message' || now >= a.nextAt! || (state.runDeadline !== undefined && now >= state.runDeadline)) continue;
+      const message = await takeMessageInbox(client,scope,a.message!.message,a.message!.key,run.flow_ref);
+      if (!message) continue;
+      const result = await completeMessageWait(client,scope,runId,run.plan_hash,BigInt(run.revision),state,a.id,message,now);
+      // Recursive persistence drains any newly activated waits too. Release the
+      // interpreter worker before that recursion or any child run locks.
+      await saveGraph(client,scope,runId,result.state);
+      Object.assign(state,result.state);
+      break;
+    }
+  }
 }
 export function graphView(runId: string, result: GraphResult): RunView {
   const activeTask = Object.values(result.state.activations).some(a => !a.done && a.phase === 'task');
@@ -49,7 +84,7 @@ export function graphTasks(result: GraphResult) {
 }
 
 export function graphTimers(result: GraphResult) {
-  return result.commands.flatMap(command => command.kind === 'timer' ? [{ id: command.id, dueAt: new Date(command.dueAt), payload: command.payload, metricsTaskType: result.state.activations[command.payload.nodeId]?.task?.taskType }] : []);
+  return result.commands.flatMap(command => command.kind === 'timer' ? [{ id: command.id, dueAt: new Date(command.payload.kind === 'message' ? Math.ceil(command.dueAt) : command.dueAt), payload: command.payload, metricsTaskType: result.state.activations[command.payload.nodeId]?.task?.taskType }] : []);
 }
 /** The only clock used by graph transitions in production. */
 export async function databaseNow(client: pg.PoolClient): Promise<number> {
@@ -83,4 +118,21 @@ async function cancelChildren(client: pg.PoolClient, scope: VerifiedScope, runId
     WHERE tenant_id=$1 AND workspace_id=$2 AND parent_id=$3 AND state->>'executionStatus'<>'terminal' AND parent_operation_id<>ALL($4::text[])
     ORDER BY id FOR UPDATE`, [scope.tenantId, scope.workspaceId, runId, live])).rows;
   for (const child of children) await cancelLocked(client, scope, child.id, child, 'PARENT_STOPPED');
+}
+
+/** Caller holds the run row and workspace lock. Persist receipt, graph, work and
+ * timeout retirement together; there is no volatile resume queue to lose. */
+export async function completeMessageWait(client: pg.PoolClient, scope: VerifiedScope, runId: string,
+  planHash: string, revision: bigint, state: GraphState, nodeId: string,
+  message: {payload:unknown;receivedAt:string}, now: number): Promise<GraphResult> {
+  const plan = (await client.query<{plan:GraphPlan}>(
+    'SELECT plan FROM pinned_plans WHERE tenant_id=$1 AND workspace_id=$2 AND hash=$3',
+    [scope.tenantId,scope.workspaceId,planHash])).rows[0]!.plan;
+  const worker = await prepareGraphWorker();
+  let result: GraphResult;
+  try { result = await worker.transition(plan,state,{kind:'completed',nodeId,output:{received:true,...message},now}); }
+  finally { await worker.close(); }
+  await applyTransition(client,scope,{runId,expectedRevision:revision,state:graphView(runId,result),events:result.events,
+    tasks:graphTasks(result),timers:graphTimers(result),outbox:[],audit:[]},{async append() {}});
+  return result;
 }

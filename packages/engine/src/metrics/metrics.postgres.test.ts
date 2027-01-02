@@ -32,7 +32,7 @@ test('metrics real PostgreSQL: installation totals, RLS, committed counters, can
       await admin.query(`CREATE ROLE ${runtime} LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
       await admin.query(`CREATE DATABASE ${database} OWNER ${owner}`);
       const settings = { ...adminSettings, database, user: owner, password };
-      assert.equal(await migrate(settings, runtime), 11); assert.equal(await migrate(settings, runtime), 0);
+      assert.equal(await migrate(settings, runtime), 12); assert.equal(await migrate(settings, runtime), 0);
       migrationClient = new pg.Client(settings); await migrationClient.connect();
       pool = new pg.Pool({ ...settings, user: runtime }); pool.on('error', () => {});
       const runtimePool = pool;

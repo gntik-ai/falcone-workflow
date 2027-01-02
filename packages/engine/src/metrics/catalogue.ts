@@ -25,6 +25,8 @@ const metric = (suffix: string, type: MetricDefinition['type'], unit: string, he
   labels: readonly MetricLabel[] = []): MetricDefinition => ({ name: `falcone_workflow_${suffix}`, type, unit, help, labels });
 
 export const ENGINE_METRICS = {
+  messagesKept: metric('messages_kept_total', 'counter', 'messages', 'Messages durably kept until a matching wait starts.'),
+  messagesExpired: metric('messages_expired_total', 'counter', 'messages', 'Kept messages removed after their retention deadline.'),
   startLatency: metric('start_acknowledgement_seconds', 'histogram', 'seconds', 'Time until a durable start acknowledgement.', [label('outcome')]),
   starts: metric('starts_total', 'counter', 'starts', 'New workflow runs durably committed, including child runs.', [label('outcome')]),
   transitions: metric('transitions_total', 'counter', 'transitions', 'Committed state transitions.', [label('outcome')]),

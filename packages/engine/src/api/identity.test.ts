@@ -57,7 +57,7 @@ test('all assertion refusals happen before any handler validation or store acces
   const api = createAlphaEngineApi(pool, { identity: config, valid: () => { calls++; return true; } });
   for (const carrier of invalid) {
     assert.equal(verify(context(carrier), now), undefined);
-    for (const request of [{ method: 'POST', path: '/definitions', body: {} }, { method: 'POST', path: '/runs', body: {} }, { method: 'GET', path: '/runs/run' }]) {
+    for (const request of [{ method: 'POST', path: '/definitions', body: {} }, { method: 'POST', path: '/runs', body: {} }, { method: 'POST', path: '/messages', body: {} }, { method: 'GET', path: '/runs/run' }]) {
       assert.equal((await api(request, context(carrier))).status, 401);
     }
   }
@@ -80,6 +80,7 @@ test('adapter rejects alternate scope carriers, denies unspecified operations, p
   const api = createAlphaEngineApi(pool, { identity: config, valid: () => true });
   for (const field of ['tenantId', 'workspaceId', 'actorSubject', 'scope']) {
     assert.equal((await api({ method: 'POST', path: '/runs', body: { [field]: 'other' } }, context(token()))).status, 400);
+    assert.equal((await api({ method: 'POST', path: '/messages', body: { idempotencyKey:'k',message:'m',key:'k',payload:null,[field]:'other' } }, context(token()))).status,400);
   }
   assert.equal((await api({ method: 'GET', path: '/runs/id' }, context(token(), ['x-tenant-id', 'other']))).status, 400);
   for (const path of ['/worker/tasks', '/runs/id/terminate', '/unknown']) {

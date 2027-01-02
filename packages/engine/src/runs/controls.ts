@@ -191,7 +191,7 @@ export async function listRuns(pool: pg.Pool, scope: VerifiedScope, query: { sta
 
 export interface ChildLink { runId: string; index?: number }
 export interface ParentLink { runId: string; nodeId: string; index?: number }
-export interface NodeView { remindersSent?: number; nextReminderAt?: string; children?: ChildLink[]; nodeId: string; status: NodeStatus; attempt?: number; startedAt?: string; endedAt?: string; decision?: unknown; output?: unknown; truncated?: true; reused?: boolean; error?: unknown }
+export interface NodeView { message?: string; key?: string; remindersSent?: number; nextReminderAt?: string; children?: ChildLink[]; nodeId: string; status: NodeStatus; attempt?: number; startedAt?: string; endedAt?: string; decision?: unknown; output?: unknown; truncated?: true; reused?: boolean; error?: unknown }
 export async function getRunNodes(pool: pg.Pool, scope: VerifiedScope, runId: string, query: Record<string,string> = {}): Promise<
   { status: 200; body: { runId: string; parent?: ParentLink; nodes: NodeView[] } } | NotFound | BadRequest> {
   if (query.include !== undefined && query.include !== 'data') return badRequest;
@@ -240,14 +240,14 @@ export async function getRunNodes(pool: pg.Pool, scope: VerifiedScope, runId: st
         let status: NodeStatus;
         if (!activation) status = unreached;
         else if (activation.done) status = !activation.aborted ? (activation.error === undefined ? 'done' : 'failed') : failing.has(node.id) || activation.error !== undefined ? 'failed' : 'cancelled';
-        else if (activation.phase === 'approval' || activation.phase === 'wait' || activation.phase === 'retry' || activation.phase === 'subflow') status = 'waiting';
+        else if (activation.phase === 'message' || activation.phase === 'approval' || activation.phase === 'wait' || activation.phase === 'retry' || activation.phase === 'subflow') status = 'waiting';
         else if (activation.phase === 'task') status = leased.has(node.id) ? 'running' : 'ready';
         else status = 'running';
         const error = activation?.error ?? (state?.error && (state.error.nodeId === node.id || (activation?.mapIndex !== undefined && activation.parent === state.error.nodeId && activation.mapIndex === state.error.index)) ? state.error : undefined);
         const decision = node.type === 'approval' && activation?.done && !activation.aborted && activation.error === undefined && activation.output ? {...activation.output as Record<string,unknown>} : undefined;
         if (decision && query.include !== 'data') { delete decision.comment; delete decision.values; }
         const output = query.include === 'data' && activation?.output !== undefined && (node.id === plan.graph.onFailure?.id || (activation.done && !activation.aborted && activation.error === undefined)) ? cut(activation.output) : undefined;
-        return { nodeId: node.id, status, ...(activation?.notices ? {remindersSent:activation.notices.remindersSent,...(!activation.done && !finished && !activation.notices.closed && activation.notices.nextReminderAt !== undefined ? {nextReminderAt:new Date(activation.notices.nextReminderAt).toISOString()} : {})} : {}), ...(activation?.reused ? { reused: true } : {}), ...(error !== undefined ? { error } : {}), ...(children.has(node.id) ? { children: children.get(node.id)! } : {}), ...(decision ? {decision} : {}), ...(activation?.attempt !== undefined ? { attempt: activation.attempt } : {}), ...(output ? { output: output.value, ...(output.truncated ? { truncated: true as const } : {}) } : {}), ...times.get(node.id) };
+        return { nodeId: node.id, status, ...(activation?.message ? activation.message : {}), ...(activation?.notices ? {remindersSent:activation.notices.remindersSent,...(!activation.done && !finished && !activation.notices.closed && activation.notices.nextReminderAt !== undefined ? {nextReminderAt:new Date(activation.notices.nextReminderAt).toISOString()} : {})} : {}), ...(activation?.reused ? { reused: true } : {}), ...(error !== undefined ? { error } : {}), ...(children.has(node.id) ? { children: children.get(node.id)! } : {}), ...(decision ? {decision} : {}), ...(activation?.attempt !== undefined ? { attempt: activation.attempt } : {}), ...(output ? { output: output.value, ...(output.truncated ? { truncated: true as const } : {}) } : {}), ...times.get(node.id) };
       }).concat(state?.continuation ? completedMapItems(plan, state).filter(item => state.reusedMapItems?.includes(item.id)).map(item => {
         const output = query.include === 'data' ? cut(item.output) : undefined;
         return {
@@ -336,8 +336,9 @@ export async function rerunRun(pool: pg.Pool, scope: VerifiedScope, runId: strin
         // node.started is already a begun step, even if a worker never recorded
         // begin-invoke. A cut-off leaf has no result; a retry wait, by contrast,
         // follows a known failed attempt. Containers and unvisited branches have
-        // no operation and are not external outcomes of their own.
-        if (a.aborted && a.operationId && a.phase !== 'retry' && !error) unknown.add(a.id);
+        // no operation and are not external outcomes of their own. Message waits
+        // only receive data and have no external effect to repeat.
+        if (a.aborted && a.operationId && a.phase !== 'retry' && a.phase !== 'message' && !error) unknown.add(a.id);
       }
       const tasks = (await client.query<{ run_id: string; operation_id: string; state: Occurrence }>(`SELECT n.run_id,COALESCE(t.operation_id,n.id) AS operation_id,n.state
         FROM node_occurrences n LEFT JOIN tasks t ON (t.tenant_id,t.workspace_id,t.run_id,t.id)=(n.tenant_id,n.workspace_id,n.run_id,n.id)

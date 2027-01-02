@@ -1,3 +1,4 @@
+import { messageKey } from '../runs/message-request.js';
 import { mapItemId } from './map-items.js';
 import { startApprovalNotices, advanceApprovalNotices, noticeNamespace, closeApprovalNoticeState, type NoticeResult } from './approval-notices.js';
 import assert from 'node:assert/strict';
@@ -197,6 +198,18 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
         }
         break;
       }
+      case 'message-wait': {
+        try {
+          const source = node.key;
+          const key = evaluator.expression(source.startsWith('${') && source.endsWith('}') ? source.slice(2, -1) : source, context());
+          if (!messageKey(key)) throw new Error('INVALID_MESSAGE_KEY');
+          activation.message = {message:node.message,key};
+        } catch { stepFailed(activation, 'INVALID_EXPRESSION'); break; }
+        activation.operationId = operation(id); activation.phase = 'message';
+        result.events.push({kind:'node.waiting',nodeId:id});
+        timer(activation, 'message', now + duration(node.timeout));
+        break;
+      }
       case 'wait': {
         activation.operationId = operation(id); activation.phase = 'wait';
         timer(activation, 'wait', now + wait(node, context(), evaluator));
@@ -250,7 +263,7 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
     return operationId;
   };
   const timer = (activation: Activation, kind: TimerKind, dueAt: number) => {
-    if (kind === 'approval' || kind === 'wait' || kind === 'retry') activation.nextAt = dueAt;
+    if (kind === 'approval' || kind === 'message' || kind === 'wait' || kind === 'retry') activation.nextAt = dueAt;
     const payload = { nodeId: activation.id, operationId: activation.operationId!, kind };
     result.commands.push({ kind: 'timer', id: JSON.stringify([payload.operationId, kind]), dueAt, payload });
   };
@@ -320,7 +333,17 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
         }
         // Schedule deadline spans all attempts; other timers belong to one operation.
         if (event.operationId !== (event.timerKind === 'scheduleToClose' ? activation.scheduleOperationId : activation.operationId)) return result;
-        if (event.timerKind === 'approval') {
+        if (event.timerKind === 'message') {
+          if (activation.phase !== 'message' || now < (activation.nextAt ?? Infinity)) return result;
+          const node = nodes.get(activation.id)!;
+          if (node.type !== 'message-wait') return result;
+          if (node.onTimeout !== 'continue') stepFailed(activation, 'MESSAGE_TIMEOUT');
+          else {
+            activation.output = {received:false,payload:null,receivedAt:null};
+            Object.defineProperty(state.nodes, activation.id, {value:{output:activation.output},enumerable:true,writable:true,configurable:true});
+            end(activation);
+          }
+        } else if (event.timerKind === 'approval') {
           if (activation.phase !== 'approval' || now < (activation.nextAt ?? Infinity)) return result;
           const node = nodes.get(activation.id)!;
           if (node.type !== 'approval') return result;

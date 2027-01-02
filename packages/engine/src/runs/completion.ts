@@ -77,8 +77,10 @@ export async function completeTask(pool: pg.Pool, scope: VerifiedScope, completi
         : { kind: 'failed', nodeId: occurrence.graphNodeId ?? completion.operationId, error: completion.result.error, now });
       // Persistence may wait for child run locks, whose holders may be waiting for a worker.
       await worker.close();
-      const revision = await applyTransition(client, scope, { runId: completion.runId, expectedRevision: BigInt(run.revision), state: graphView(completion.runId, result), events: result.events, tasks: graphTasks(result), timers: graphTimers(result), outbox: [], audit: [] }, { async append() {} });
+      let revision = await applyTransition(client, scope, { runId: completion.runId, expectedRevision: BigInt(run.revision), state: graphView(completion.runId, result), events: result.events, tasks: graphTasks(result), timers: graphTimers(result), outbox: [], audit: [] }, { async append() {} });
       await saveGraph(client, scope, completion.runId, result.state);
+      if (Object.values(result.state.activations).some(a => a.message)) revision = BigInt((await client.query<{revision:string}>(
+        'SELECT revision FROM runs WHERE tenant_id=$1 AND workspace_id=$2 AND id=$3',key)).rows[0]!.revision);
       await client.query('UPDATE node_occurrences SET state=$5 WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, id, JSON.stringify({ ...occurrence, status: completion.result.status === 'completed' ? 'done' : 'failed', ...(occurrence.notice ? {} : {result: completion.result}) })]);
       return { status: 'committed', revision };
     }

@@ -2,6 +2,7 @@ import { beginMetricTransaction, finishMetricTransaction } from '../metrics/comm
 import { engineMetrics } from '../metrics/registry.js';
 import { ENGINE_METRICS } from '../metrics/catalogue.js';
 import pg from 'pg';
+import { setTimeout as delay } from 'node:timers/promises';
 
 export interface ConnectionSettings {
   host: string; port: number; database: string; user: string; password: string; max: number;
@@ -12,6 +13,19 @@ export function runtimePool(settings: ConnectionSettings): pg.Pool { return new 
 export async function transaction<T>(pool: pg.Pool, scope: VerifiedScope | undefined,
   work: (client: pg.PoolClient) => Promise<T>, begin = 'BEGIN',
   operation: 'start' | 'transition' | 'dispatch' | 'lease' = 'transition'): Promise<T> {
+  // Graph writers can acquire descendant rows while holding workspace arbitration.
+  // Retry the whole rolled-back transaction, whichever side PostgreSQL aborts.
+  for (let attempt = 0; ; attempt++) {
+    try { return await transactionAttempt(pool, scope, work, begin, operation); }
+    catch (error) {
+      if (attempt >= 3 || !['40P01', '55P03'].includes((error as {code?: string})?.code ?? '')) throw error;
+      await delay(5 * (attempt + 1));
+    }
+  }
+}
+async function transactionAttempt<T>(pool: pg.Pool, scope: VerifiedScope | undefined,
+  work: (client: pg.PoolClient) => Promise<T>, begin: string,
+  operation: 'start' | 'transition' | 'dispatch' | 'lease'): Promise<T> {
   if (!scope?.tenantId || !scope.workspaceId) throw new Error('Verified tenant/workspace scope is required');
   const client = await pool.connect();
   // A backend can disappear between queries while work awaits the interpreter.

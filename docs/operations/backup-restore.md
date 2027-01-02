@@ -71,11 +71,14 @@ psql --dbname="$RESTORED_DATABASE" --set=new_owner="$NEW_OWNER" \
 ALTER POLICY timer_discovery ON public.timers TO :"new_owner";
 ALTER POLICY metrics_discovery ON public.runs TO :"new_owner";
 ALTER POLICY metrics_discovery ON public.node_occurrences TO :"new_owner";
+ALTER POLICY message_expiry_discovery ON public.workflow_messages TO :"new_owner";
+ALTER POLICY message_receipt_expiry_discovery ON public.message_idempotency TO :"new_owner";
 DROP ROLE :"old_owner"; -- omit if this was an existing role
 REVOKE TEMPORARY ON DATABASE :"database" FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO :"runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.runs, public.node_occurrences,
-  public.tasks, public.attempts, public.start_idempotency, public.timers TO :"runtime";
+  public.tasks, public.attempts, public.start_idempotency, public.timers,
+  public.workflow_messages, public.message_idempotency, public.message_waits TO :"runtime";
 GRANT SELECT, INSERT ON public.run_events, public.audit_records,
   public.pinned_plans, public.execution_authorities,
   public.run_control_idempotency TO :"runtime";
@@ -93,6 +96,11 @@ SQL
 The metrics policy and function statements require an archive containing migration
 011. For an older archive, omit those metrics statements during restore and apply
 migration 011 as the new migration owner before starting the new engine.
+
+The message policy statements and grants on `workflow_messages`,
+`message_idempotency` and `message_waits` require migration 012. For an older
+archive, omit those statements and table names from the grants during restore,
+then apply migration 012 as the new migration owner before starting the new engine.
 
 These grants match the current engine migrations; retain the source grants with
 the backup and compare them when recovering another engine version.

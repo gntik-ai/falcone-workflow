@@ -4,7 +4,7 @@ import type { MetricDefinition } from './index.js';
 export const EXPORTED_METRICS = [ENGINE_METRICS.startLatency, ENGINE_METRICS.starts, ENGINE_METRICS.transitions,
   ENGINE_METRICS.queueAge, ENGINE_METRICS.timerLag, ENGINE_METRICS.leaseExpiry, ENGINE_METRICS.retries,
   ENGINE_METRICS.runningActivities, ENGINE_METRICS.waitingRuns, ENGINE_METRICS.databaseContention,
-  ENGINE_METRICS.databaseUnavailable] as const;
+  ENGINE_METRICS.databaseUnavailable, ENGINE_METRICS.messagesKept, ENGINE_METRICS.messagesExpired] as const;
 
 /** Deliberately coarse adapter classes. Unknown tenant strings never become dimensions. */
 export function metricTaskType(value: unknown): string {

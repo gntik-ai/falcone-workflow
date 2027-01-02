@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import type { TestContext } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import pg from 'pg';
-import { createEngineApi } from '../src/api/index.js';
+import { createEngineApi, type ApiResponse } from '../src/api/index.js';
 import { compileDefinition, publishDefinition } from '../src/definitions/index.js';
 import { startRun, getRun, completeTask, failTask } from '../src/runs/index.js';
 import { cancelRun, getRunNodes, rerunRun } from '../src/runs/controls.js';
@@ -45,7 +45,7 @@ export async function subFlowContract(settings: ConnectionSettings, t: TestConte
     ({ flowRef, definitionVersion: version, definition: { apiVersion: 'v1.0', graph: { ...extra, nodes } } });
   const publishRaw = (flowRef: string, nodes: unknown[], version = '1', extra: object = {}, at = scope) =>
     api()({ method: 'POST', path: '/definitions', body: request(flowRef, nodes, version, extra) }, undefined)
-      .then(r => at === scope ? r : publishDefinition(pool, at, request(flowRef, nodes, version, extra)));
+      .then<ApiResponse>(r => at === scope ? r : publishDefinition(pool, at, request(flowRef, nodes, version, extra)));
   const publish = async (flowRef: string, nodes: unknown[], version = '1', extra: object = {}): Promise<Ref> => {
     const r = await publishRaw(flowRef, nodes, version, extra);
     assert.equal(r.status, 201, JSON.stringify(r.body));
