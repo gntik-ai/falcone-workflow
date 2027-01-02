@@ -48,6 +48,8 @@ export class RestartHarness {
   cut = false;
   sockets = new Set<Socket>();
   servers: Server[] = [];
+  // Compatibility tests select an archived build without changing runtime code.
+  processEntry = new URL('./restart-process.js', import.meta.url);
   constructor() { this.observePool(this.admin); }
   private observePool(pool: ReturnType<typeof runtimePool>) {
     // Backend termination can reach an idle client after its query has returned.
@@ -61,14 +63,14 @@ export class RestartHarness {
     socket.pipe(upstream); upstream.pipe(socket);
     socket.on('close', () => upstream.destroy()); upstream.on('close', () => socket.destroy());
   });
-  async init(options: { restore?: (h: RestartHarness) => Promise<void>; workers?: boolean } = {}) {
+  async init(options: { restore?: (h: RestartHarness) => Promise<void>; workers?: boolean; migrate?: typeof migrate } = {}) {
     for (const key of ['PGHOST','PGPORT','PGUSER','PGPASSWORD','PGDATABASE']) assert.ok(process.env[key], `Missing ${key}; PostgreSQL restart tests cannot be skipped`);
     await this.admin.query(`CREATE ROLE ${this.owner} LOGIN PASSWORD '${this.password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
     await this.admin.query(`CREATE ROLE ${this.runtime} LOGIN PASSWORD '${this.password}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
     await this.admin.query(`CREATE DATABASE ${this.database} OWNER ${this.owner}`);
     const base = { host: process.env.PGHOST!, port: Number(process.env.PGPORT), database: this.database, user: this.runtime, password: this.password, max: 2 };
     if (options.restore) await options.restore(this);
-    await migrate({ ...base, user: this.owner }, this.runtime);
+    await (options.migrate ?? migrate)({ ...base, user: this.owner }, this.runtime);
     this.control = runtimePool({ ...base, user: process.env.PGUSER!, password: process.env.PGPASSWORD! });
     this.pool = runtimePool(base);
     this.observePool(this.control);
@@ -125,7 +127,7 @@ export class RestartHarness {
   release() { this.holdCalls = false; this.holdBegin = false; this.holdBeginResponse = false; for (const res of this.pending.splice(0)) this.respond(res); }
   origins: string[] = [];
   async spawn(c: Installation) {
-    const child = fork(new URL('./restart-process.js', import.meta.url), [], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
+    const child = fork(this.processEntry, [], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
     this.children.push(child);
     child.stdout!.on('data', data => this.logs.push(String(data))); child.stderr!.on('data', data => this.logs.push(String(data)));
     const ready = once(child, 'message', { signal: AbortSignal.timeout(15_000) }); child.send(c);

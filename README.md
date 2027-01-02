@@ -1,5 +1,12 @@
 # falcone-workflow
 
+The RC 1 → RC 2 compatibility test has its own command:
+`pnpm --filter @falcone-workflow/worker run test:update`. It also runs the
+failure-cleanup regression, sequentially. By administrator decision it stays
+separate from `pnpm run test`.
+See [Update and way back](docs/update-and-way-back.md) for prerequisites,
+rollback findings, administrator SQL and measured sandbox evidence.
+
 Custom durable workflow orchestration for Falcone, intended to replace its Temporal integration.
 
 **Status: architecture direction accepted on 30 October 2026 ([ADR 0001](docs/adr/0001-native-falcone-workflow.md)); no runtime is implemented or production-qualified.** Remaining product questions are listed in [open questions](docs/open-questions.md).
