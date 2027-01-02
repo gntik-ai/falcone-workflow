@@ -14,7 +14,7 @@ const fail = (code: ConfigErrorCode, key: string): never => { throw new RuntimeC
 /** Every numeric default is provisional pending ADR-0013 M0 measurement. */
 export const RUNTIME_DEFAULTS = Object.freeze({
   FW_HEALTH_PORT: { value: 8080, provisional: true },
-  FW_METRICS_PORT: { value: 9090, provisional: true },
+  FW_METRICS_PORT: { value: 9464, provisional: true },
   FW_DRAIN_TIMEOUT_MS: { value: 30000, provisional: true },
   FW_DB_POOL_MAX: { value: 10, provisional: true },
   FW_DB_RECOVERY_HEADROOM: { value: 2, provisional: true },
@@ -107,7 +107,8 @@ export function loadRuntimeConfig(env: Readonly<Record<string, string | undefine
   const testTimerClockOffsetMs = offsetConfigured ? number('FW_TEST_TIMER_CLOCK_OFFSET_MS', 0) : undefined;
   const writablePaths = env.FW_WRITABLE_PATHS === undefined || env.FW_WRITABLE_PATHS === '' ? [] : env.FW_WRITABLE_PATHS.split(',').map(path => path.trim());
   if (writablePaths.some(path => !isAbsolute(path)) || new Set(writablePaths.map(normalize)).size !== writablePaths.length) fail('INVALID_VALUE', 'FW_WRITABLE_PATHS');
-  const base: Common = { version: 1, profile, healthPort: number('FW_HEALTH_PORT', 1, 65535), metricsPort: number('FW_METRICS_PORT', 1, 65535), drainTimeoutMs: number('FW_DRAIN_TIMEOUT_MS'), writablePaths: Object.freeze(writablePaths) };
+  const base: Common = { version: 1, profile, healthPort: number('FW_HEALTH_PORT', 1, 65535), metricsPort: number('FW_METRICS_PORT', 0, 65535), drainTimeoutMs: number('FW_DRAIN_TIMEOUT_MS'), writablePaths: Object.freeze(writablePaths) };
+  if (base.metricsPort !== 0 && base.metricsPort === base.healthPort) fail('INVALID_VALUE', 'FW_METRICS_PORT');
   let config: RuntimeConfig;
   if (typedRole === 'evaluator') {
     config = { ...base, role: typedRole, evaluatorTimeoutMs: number('FW_EVALUATOR_TIMEOUT_MS'), evaluatorMaxMemoryMb: number('FW_EVALUATOR_MAX_MEMORY_MB') };

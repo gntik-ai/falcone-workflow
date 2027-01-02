@@ -69,6 +69,8 @@ psql --dbname="$RESTORED_DATABASE" --set=new_owner="$NEW_OWNER" \
   --set=runtime="$NEW_RUNTIME" --set=old_owner="$OLD_OWNER" \
   --set=database="$RESTORED_DATABASE" --set=ON_ERROR_STOP=1 <<'SQL'
 ALTER POLICY timer_discovery ON public.timers TO :"new_owner";
+ALTER POLICY metrics_discovery ON public.runs TO :"new_owner";
+ALTER POLICY metrics_discovery ON public.node_occurrences TO :"new_owner";
 DROP ROLE :"old_owner"; -- omit if this was an existing role
 REVOKE TEMPORARY ON DATABASE :"database" FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO :"runtime";
@@ -79,12 +81,18 @@ GRANT SELECT, INSERT ON public.run_events, public.audit_records,
   public.run_control_idempotency TO :"runtime";
 REVOKE ALL ON FUNCTION public.due_graph_timer_scopes() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.due_graph_timer_scopes() TO :"runtime";
+REVOKE ALL ON FUNCTION public.workflow_metrics_totals() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.workflow_metrics_totals() TO :"runtime";
 SELECT has_schema_privilege(:'runtime', 'public', 'CREATE') AS schema_create,
   has_database_privilege(:'runtime', current_database(), 'CREATE') AS database_create,
   has_database_privilege(:'runtime', current_database(), 'TEMPORARY') AS temporary;
 -- All three results must be false.
 SQL
 ```
+
+The metrics policy and function statements require an archive containing migration
+011. For an older archive, omit those metrics statements during restore and apply
+migration 011 as the new migration owner before starting the new engine.
 
 These grants match the current engine migrations; retain the source grants with
 the backup and compare them when recovering another engine version.

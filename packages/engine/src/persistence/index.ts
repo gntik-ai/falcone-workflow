@@ -1,3 +1,6 @@
+import { beginMetricTransaction, finishMetricTransaction } from '../metrics/commit.js';
+import { engineMetrics } from '../metrics/registry.js';
+import { ENGINE_METRICS } from '../metrics/catalogue.js';
 import pg from 'pg';
 
 export interface ConnectionSettings {
@@ -7,7 +10,8 @@ export interface ConnectionSettings {
 export interface VerifiedScope { tenantId: string; workspaceId: string }
 export function runtimePool(settings: ConnectionSettings): pg.Pool { return new pg.Pool(settings); }
 export async function transaction<T>(pool: pg.Pool, scope: VerifiedScope | undefined,
-  work: (client: pg.PoolClient) => Promise<T>, begin = 'BEGIN'): Promise<T> {
+  work: (client: pg.PoolClient) => Promise<T>, begin = 'BEGIN',
+  operation: 'start' | 'transition' | 'dispatch' | 'lease' = 'transition'): Promise<T> {
   if (!scope?.tenantId || !scope.workspaceId) throw new Error('Verified tenant/workspace scope is required');
   const client = await pool.connect();
   // A backend can disappear between queries while work awaits the interpreter.
@@ -16,14 +20,20 @@ export async function transaction<T>(pool: pg.Pool, scope: VerifiedScope | undef
   let connectionError: Error | undefined;
   const disconnected = (error: Error) => { connectionError = error; };
   client.on('error', disconnected);
+  beginMetricTransaction(client);
   try {
     await client.query(begin);
     await client.query("SELECT set_config('fw.tenant', $1, true), set_config('fw.workspace', $2, true)", [scope.tenantId, scope.workspaceId]);
     const result = await work(client);
     if (connectionError) throw connectionError;
     await client.query('COMMIT');
+    finishMetricTransaction(client, true);
     return result;
   } catch (error) {
+    finishMetricTransaction(client, false);
+    if (['40001', '40P01', '55P03'].includes((error as { code?: string })?.code ?? '')) {
+      try { engineMetrics.add(ENGINE_METRICS.databaseContention, { operation }); } catch { /* Best effort only. */ }
+    }
     try { await client.query('ROLLBACK'); } catch { /* Preserve the original transaction failure. */ }
     throw error;
   } finally {

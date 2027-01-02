@@ -13,7 +13,7 @@ contract and is not accepted as environment keys by this loader.
 | FW_TEST_TIMER_CLOCK_OFFSET_MS | engine | Unset; provisional non-negative safe integer milliseconds, test profile only |
 | FW_CONFIG_VERSION | all | Required, exactly `1` |
 | FW_ROLE | all | Required: `engine`, `worker`, `evaluator` |
-| FW_HEALTH_PORT / FW_METRICS_PORT | all | 8080 / 9090, provisional |
+| FW_HEALTH_PORT / FW_METRICS_PORT | all | 8080 / 9464; metrics 0 disables its listener |
 | FW_DRAIN_TIMEOUT_MS | all | 30000, provisional |
 | FW_WRITABLE_PATHS | all | Empty list; comma-separated distinct absolute paths |
 | FW_DB_RUNTIME_URL / FW_DB_RUNTIME_USER | engine, worker | Required; PostgreSQL URL without userinfo; runtime database username |
@@ -73,9 +73,11 @@ codes are `MISSING_KEY`, `INVALID_VALUE` and `UNSUPPORTED_VERSION`.
 `node packages/engine/dist/main.js` loads config and starts the health HTTP
 server on FW_HEALTH_PORT. `startRuntime` accepts an injected database check;
 there is no concrete PostgreSQL client yet. Without a check, engine and worker
-readiness fail closed. FW_METRICS_PORT and FW_DRAIN_TIMEOUT_MS reserve the
-configuration surface; this entry point does not yet serve metrics or implement
-loop draining.
+readiness fail closed. Engines serve Prometheus text on a separate
+FW_METRICS_PORT (default 9464, 0 disables it); matching FW_HEALTH_PORT refuses
+startup. The metrics listener has no signature check and must be restricted by
+the chart. See the root README for metrics, closed labels and freshness behavior.
+FW_DRAIN_TIMEOUT_MS reserves the loop-draining configuration surface.
 
 `GET /livez` returns 200 with `healthy: true` based only on process health.
 `GET /readyz` returns 200 when ready, otherwise 503. Engine and worker require

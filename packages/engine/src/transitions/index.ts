@@ -1,3 +1,6 @@
+import { afterMetricCommit } from '../metrics/commit.js';
+import { engineMetrics, metricTaskType } from '../metrics/registry.js';
+import { ENGINE_METRICS } from '../metrics/catalogue.js';
 import type pg from 'pg';
 import { transaction, type VerifiedScope } from '../persistence/index.js';
 
@@ -14,7 +17,7 @@ export interface Transition {
   state: unknown;
   events: readonly unknown[];
   tasks: readonly { operationId: string; occurrence?: unknown }[];
-  timers: readonly { id: string; dueAt: Date; payload?: unknown }[];
+  timers: readonly { id: string; dueAt: Date; payload?: unknown; metricsTaskType?: string | undefined }[];
   outbox: readonly { id: string; payload: unknown }[];
   audit: readonly { id: string; payload: unknown }[];
 }
@@ -64,5 +67,12 @@ export async function applyTransition(client: pg.PoolClient, scope: VerifiedScop
     await outbox.append(client, scope, change.runId, change.outbox);
     for (const audit of change.audit) await client.query(
       'INSERT INTO audit_records (tenant_id,workspace_id,run_id,id,payload) VALUES ($1,$2,$3,$4,$5)', [...key, audit.id, JSON.stringify(audit.payload)]);
+    afterMetricCommit(client, () => {
+      engineMetrics.add(ENGINE_METRICS.transitions, { outcome: 'success' });
+      for (const timer of change.timers) if ((timer.payload as { kind?: string })?.kind === 'retry')
+        engineMetrics.add(ENGINE_METRICS.retries, { task_type: metricTaskType(timer.metricsTaskType) });
+      if (change.events.some(event => (event as { kind?: string })?.kind === 'run.started'))
+        engineMetrics.add(ENGINE_METRICS.starts, { outcome: 'success' });
+    });
     return change.expectedRevision + 1n;
 }

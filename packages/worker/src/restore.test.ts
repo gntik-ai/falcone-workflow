@@ -119,7 +119,11 @@ test('RC1 restore: finished history, waiting work, ambiguity, isolation and insp
         try {
           await runClient('pg_restore', [...(versions.pg_restore! > serverMajor ? [] : ['--exit-on-error']), '--no-owner', '--no-acl', '--role', h.owner, '--dbname', h.database, backup], serverMajor, process.env, versions.pg_restore! > serverMajor);
           const restored = runtimePool({ max: 2, host: process.env.PGHOST!, port: Number(process.env.PGPORT), database: h.database, user: process.env.PGUSER!, password: process.env.PGPASSWORD! });
-          try { await restored.query(`ALTER POLICY timer_discovery ON timers TO ${h.owner}`); }
+          try {
+            await restored.query(`ALTER POLICY timer_discovery ON timers TO ${h.owner}`);
+            await restored.query(`ALTER POLICY metrics_discovery ON runs TO ${h.owner}`);
+            await restored.query(`ALTER POLICY metrics_discovery ON node_occurrences TO ${h.owner}`);
+          }
           finally { await restored.end(); }
         } finally {
           await source.admin.query(`DROP ROLE ${source.owner}`);
@@ -130,11 +134,15 @@ test('RC1 restore: finished history, waiting work, ambiguity, isolation and insp
       const p = runtimePool({ ...source.installation.settings, host: process.env.PGHOST!, port: Number(process.env.PGPORT), database: h.database, user: process.env.PGUSER!, password: process.env.PGPASSWORD! });
       try {
         await p.query(`ALTER POLICY timer_discovery ON timers TO ${h.owner}`);
+        await p.query(`ALTER POLICY metrics_discovery ON runs TO ${h.owner}`);
+        await p.query(`ALTER POLICY metrics_discovery ON node_occurrences TO ${h.owner}`);
         await p.query(`REVOKE TEMPORARY ON DATABASE ${h.database} FROM PUBLIC`);
         await p.query(`GRANT USAGE ON SCHEMA public TO ${h.runtime}`);
         for (const r of sourceRights.filter(r => r.allowed)) await p.query(`GRANT ${r.privilege} ON TABLE public."${r.relname}" TO ${h.runtime}`);
         await p.query('REVOKE ALL ON FUNCTION public.due_graph_timer_scopes() FROM PUBLIC');
         await p.query(`GRANT EXECUTE ON FUNCTION public.due_graph_timer_scopes() TO ${h.runtime}`);
+        await p.query('REVOKE ALL ON FUNCTION public.workflow_metrics_totals() FROM PUBLIC');
+        await p.query(`GRANT EXECUTE ON FUNCTION public.workflow_metrics_totals() TO ${h.runtime}`);
         const before = await data(p);
         const schema = async () => (await client('pg_dump', ['--schema-only', '--no-owner', '--no-acl', '--dbname', h.database])).split('\n').filter(l => !l.startsWith('\\') && !l.startsWith('--')).join('\n');
         const beforeSchema = await schema();
@@ -150,8 +158,11 @@ test('RC1 restore: finished history, waiting work, ambiguity, isolation and insp
       has_schema_privilege($1,'public','CREATE') AS schema_create,
       has_database_privilege($1,current_database(),'CREATE') AS db_create,
       has_database_privilege($1,current_database(),'TEMPORARY') AS temporary,
-      has_function_privilege($1,'public.due_graph_timer_scopes()','EXECUTE') AS discovery`, [h.runtime])).rows;
+      has_function_privilege($1,'public.due_graph_timer_scopes()','EXECUTE') AS discovery,
+      has_function_privilege($1,'public.workflow_metrics_totals()','EXECUTE') AS metrics,
+      has_function_privilege('pg_signal_backend','public.workflow_metrics_totals()','EXECUTE') AS unrelated_metrics`, [h.runtime])).rows;
     assert.deepEqual(await capabilities(copy), await capabilities(source), 'f: schema/database/function rights unchanged');
+    assert.ok((await copy.pool.query('SELECT public.workflow_metrics_totals() AS totals')).rows[0].totals.waiting, 'restored metrics function can read installation totals');
     for (const [i, run] of [finished, failed].entries()) assert.deepEqual(await copy.snapshot(run.run.runId), histories[i], 'a: history event for event');
     const countBeforeReplay = (await copy.control.query('SELECT count(*) FROM runs')).rows;
     assert.equal((await copy.api('/runs', finished.request)).runId, finished.run.runId, 'e: start key survives');
