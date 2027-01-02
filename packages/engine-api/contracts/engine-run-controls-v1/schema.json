@@ -32,6 +32,17 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256
+        },
+        "from": {
+          "type": "string",
+          "enum": [
+            "failed"
+          ],
+          "description": "Continue a failed root run; omitting this starts from the beginning."
+        },
+        "repeatUnknown": {
+          "type": "boolean",
+          "description": "Explicit consent to repeat begun steps whose outcomes are unknown. Meaningful only with from=failed; ignored when from is omitted, including for idempotency comparisons."
         }
       }
     },
@@ -123,6 +134,13 @@
         "rerunOf": {
           "type": "string",
           "minLength": 1
+        },
+        "resumedFrom": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
@@ -136,8 +154,22 @@
         "reason": {
           "type": "string",
           "enum": [
-            "rerun_unavailable"
+            "rerun_unavailable",
+            "run_not_failed",
+            "child_run",
+            "state_unavailable",
+            "start_request_unavailable",
+            "unsupported_plan",
+            "outcome_unknown",
+            "idempotency_conflict"
           ]
+        },
+        "stepIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
@@ -261,6 +293,9 @@
             true
           ]
         },
+        "reused": {
+          "type": "boolean"
+        },
         "number": {
           "type": "integer",
           "minimum": 0,
@@ -343,7 +378,7 @@
           "$ref": "#/definitions/ApprovalDecision"
         },
         "output": {
-          "description": "Failure handler result, included only when include=data is requested."
+          "description": "Step result, included only with include=data for completed steps without an error or abortion (and the onFailure handler). Cut at 16 KiB as a prefix of JSON text when truncated is true."
         },
         "children": {
           "type": "array",
@@ -351,6 +386,19 @@
           "items": {
             "$ref": "#/definitions/ChildRunLink"
           }
+        },
+        "reused": {
+          "type": "boolean"
+        },
+        "error": {
+          "description": "Failure of this activation, including caught failures."
+        },
+        "truncated": {
+          "type": "boolean",
+          "enum": [
+            true
+          ],
+          "description": "Output was cut at 16 KiB; appears only with include=data."
         },
         "remindersSent": {
           "type": "integer",
@@ -703,6 +751,23 @@
         "index": {
           "type": "integer",
           "minimum": 0
+        }
+      }
+    },
+    "RunLineage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rerunOf": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resumedFrom": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },

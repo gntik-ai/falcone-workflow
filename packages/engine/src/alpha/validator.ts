@@ -20,6 +20,7 @@ export async function loadContractValidator(contractsDir: string): Promise<Contr
   const controls = JSON.parse(readFileSync(join(contractsDir, 'engine-run-controls-v1/schema.json'), 'utf8')) as { definitions: Record<string, unknown> };
   for (const name of Object.keys(controls.definitions)) if (Object.hasOwn(schema.definitions, name)) throw new Error(`Run controls redefine ${name}`);
   Object.assign(schema.definitions, controls.definitions);
+  Object.assign((schema.definitions.RunView as { properties: object }).properties, (controls.definitions.RunLineage as { properties: object }).properties);
   const { Ajv } = createRequire(import.meta.url)('ajv') as { Ajv: new (o: object) => { addSchema(s: object): void; validate(s: object, v: unknown): boolean } };
   const ajv = new Ajv({ strict: false, validateFormats: false }); ajv.addSchema(schema); ajv.addSchema(definition);
   return (contract, name, value) => ajv.validate({ $ref: `${contract === 'definition' ? definition.$id : schema.$id}#/definitions/${name}` }, value);

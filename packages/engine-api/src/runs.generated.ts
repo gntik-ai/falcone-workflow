@@ -38,6 +38,8 @@ export type RunView = {
   "acceptance": "accepted";
   "executionStatus": "pending" | "running" | "waiting" | "terminal";
   "terminalOutcome": "none" | "succeeded" | "failed" | "cancelled" | "terminated";
+  "rerunOf"?: string;
+  "resumedFrom"?: Array<string>;
 };
 
 export type RunNotFound = {

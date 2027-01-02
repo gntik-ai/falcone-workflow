@@ -3,7 +3,7 @@ import type pg from 'pg';
 import { createTaskApi } from '../tasks/api.js';
 import type { ClaimOptions } from '../tasks/index.js';
 import { getDefinition, publishDefinition, type DefinitionScope } from '../definitions/index.js';
-import { cancelRun, getRun, getRunEvents, getRunNodes, listRuns, rerunRun, startRun, type StartRunRequest } from '../runs/index.js';
+import { cancelRun, getRun, getRunEvents, getRunNodes, listRuns, rerunRun, startRun, type StartRunRequest, type RerunRequest } from '../runs/index.js';
 
 export interface ApiRequest {
   method: string;
@@ -103,7 +103,7 @@ export function createEngineApi<Context>(pool: pg.Pool, options: {
       contract = 'run'; schema = result.status === 200 ? 'CancelReceipt' : result.status === 409 ? 'AlreadyTerminal' : 'RunNotFound';
     } else if (request.method === 'POST' && runRoute === 'rerun') {
       if (!options.valid('run', 'RerunRequest', controlBody)) return { status: 400, body: { reason: 'invalid_request' } };
-      result = await rerunRun(pool, scope, segments[2]!, controlBody as { idempotencyKey: string });
+      result = await rerunRun(pool, scope, segments[2]!, controlBody as RerunRequest);
       contract = 'run'; schema = result.status < 300 ? 'RerunReceipt' : result.status === 404 ? 'RunNotFound' : result.status === 409 ? 'RerunUnavailable' : 'StartRejection';
     } else return { status: 404, body: { reason: 'not_found' } };
     if (!options.valid(contract, schema, result.body)) throw new Error('Engine response violates pinned contract');

@@ -1,3 +1,4 @@
+import { mapItemId } from './map-items.js';
 import { startApprovalNotices, advanceApprovalNotices, noticeNamespace, closeApprovalNoticeState, type NoticeResult } from './approval-notices.js';
 import assert from 'node:assert/strict';
 import { wait } from './wait.js';
@@ -27,11 +28,7 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
   const definitions = [...plan.graph.nodes, ...(plan.graph.onFailure ? [plan.graph.onFailure] : [])];
   const nodes = new Map(definitions.map(n => [n.id, n]));
   // Item ids are stable, disjoint from all definition ids, and recoverable after restart.
-  const itemId = (id: string, index: number) => {
-    let key = JSON.stringify(['map', id, index]);
-    while (definitions.some(n => n.id === key)) key = JSON.stringify([key]);
-    return key;
-  };
+  const itemId = (id: string, index: number) => mapItemId(definitions, id, index);
   for (const node of plan.graph.nodes) if (node.type === 'map') {
     for (let index = 0; index < node.maxItems; index++) {
       const id = itemId(node.id, index);
@@ -43,7 +40,7 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
     const activation = state.activations[node.id]!;
     if (!activation.done && activation.phase === undefined) activation.phase = 'task';
   }
-  let current = event.kind === 'start' ? entry ?? plan.graph.nodes[0]!.id : event.nodeId;
+  let current = event.kind === 'start' || event.kind === 'resume' ? entry ?? plan.graph.nodes[0]!.id : event.nodeId;
   const context = (bare = false) => ({ ...(bare ? state.nodes : {}), input: state.input, nodes: state.nodes, ...(state.originalError ? {error: {code: state.originalError.code, nodeId: state.originalError.nodeId}} : {}) });
   const notices = (activation: Activation, update: NoticeResult) => {
     const previousDue = activation.notices?.nextReminderAt;
@@ -168,6 +165,12 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
         break;
       }
       case 'map': {
+        // A later visit is fresh, even when this run originally reused some of
+        // the map's item identities. Resume itself reopens the existing container.
+        if (state.reusedMapItems?.length) {
+          const ids = new Set(Array.from({length: node.maxItems}, (_, index) => itemId(id, index)));
+          state.reusedMapItems = state.reusedMapItems.filter(item => !ids.has(item));
+        }
         const source = node.collection;
         let collection: unknown, refused: string | undefined;
         try {
@@ -294,7 +297,15 @@ function transition(plan: GraphPlan, previous: GraphState | undefined, event: Gr
   };
 
   try {
-    if (event.kind === 'start') start(entry ?? plan.graph.nodes[0]!.id, null);
+    if (event.kind === 'resume') {
+      for (const id of event.containers) if (state.activations[id] && !state.activations[id]!.done) emit('node.started', id);
+      for (const id of event.resumedFrom) {
+        const activation = state.activations[id];
+        // A synchronous failure may already have closed the remaining siblings.
+        if (state.status !== 'running' || !activation || activation.done || !activation.restart) continue;
+        start(id, activation.parent, activation.output, activation.chainId, activation.mapIndex);
+      }
+    } else if (event.kind === 'start') start(entry ?? plan.graph.nodes[0]!.id, null);
     else {
       const activation = Object.hasOwn(state.activations, event.nodeId) ? state.activations[event.nodeId] : undefined;
       if (!activation || activation.done) return result;
@@ -365,7 +376,7 @@ export function interpret(plan: GraphPlan, previous: GraphState | undefined, eve
     result = settleFailure({state:prior,commands:[],events:[]}, prior.failureStarted ? 'FAILURE_HANDLER_TIMEOUT' : 'RUN_TIMEOUT', prior.failureStarted ? plan.graph.onFailure!.id : '');
   } else {
     result = transition(plan, prior, event, evaluator, prior?.failureStarted ? plan.graph.onFailure?.id : undefined);
-    if (!previous && event.kind === 'start' && plan.graph.timeout !== undefined) {
+    if (((!previous && event.kind === 'start') || event.kind === 'resume') && plan.graph.timeout !== undefined) {
       // PostgreSQL's clock has sub-millisecond precision; timer Dates do not.
       result.state.runDeadline = Math.ceil(now + duration(plan.graph.timeout));
       if (result.state.status === 'running') result.commands.push({kind:'timer',id:JSON.stringify(['','runTimeout']),dueAt:result.state.runDeadline,payload:{nodeId:'',operationId:'',kind:'runTimeout'}});

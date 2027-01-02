@@ -37,7 +37,7 @@ export async function saveGraph(client: pg.PoolClient, scope: VerifiedScope, run
 }
 export function graphView(runId: string, result: GraphResult): RunView {
   const activeTask = Object.values(result.state.activations).some(a => !a.done && a.phase === 'task');
-  return { runId, acceptance: 'accepted', executionStatus: result.state.status === 'running' ? (activeTask ? 'running' : 'waiting') : 'terminal',
+  return { runId, ...result.state.continuation, acceptance: 'accepted', executionStatus: result.state.status === 'running' ? (activeTask ? 'running' : 'waiting') : 'terminal',
     terminalOutcome: result.state.status === 'running' ? 'none' : result.state.status === 'succeeded' ? 'succeeded' : result.state.status === 'cancelled' ? 'cancelled' : 'failed',
     ...(result.state.status === 'succeeded' ? { output: result.state.output } : {}),
     ...(result.state.status === 'failed' && result.state.error ? { error: result.state.error } : {}) };
@@ -59,7 +59,8 @@ export interface LockedRun { revision: string; state: RunView; interpreter_versi
 /** Terminal cancel of a run whose row the caller has locked, and of every run below it. */
 export async function cancelLocked(client: pg.PoolClient, scope: VerifiedScope, runId: string, run: LockedRun, reason?: string): Promise<RunView['terminalOutcome']> {
   const key = [scope.tenantId, scope.workspaceId, runId];
-  const state: RunView = { runId, acceptance: 'accepted', executionStatus: 'terminal', terminalOutcome: 'cancelled' };
+  const state: RunView = { runId, acceptance: 'accepted', executionStatus: 'terminal', terminalOutcome: 'cancelled',
+    ...(run.state.rerunOf ? { rerunOf: run.state.rerunOf, resumedFrom: run.state.resumedFrom } : {}) };
   const events: unknown[] = [];
   if (run.interpreter_version === 'beta-graph-v1') {
     const graph = (await client.query<{ state: GraphState }>('SELECT state FROM node_occurrences WHERE tenant_id=$1 AND workspace_id=$2 AND run_id=$3 AND id=$4', [...key, graphStateId(runId)])).rows[0]?.state;
